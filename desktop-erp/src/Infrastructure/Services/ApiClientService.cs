@@ -12,7 +12,7 @@ public sealed class ApiClientService
     private readonly HttpClient _http;
     private readonly OfflineSyncDatabase _offlineDb;
 
-    public string BaseUrl { get; set; } = "http://127.0.0.1:8000";
+    public string BaseUrl { get; set; } = "https://infinity-erp-kohl.vercel.app";
     public string? AccessToken { get; private set; }
     public UsuarioDto? CurrentUser { get; private set; }
     public bool IsOnline { get; private set; } = true;
@@ -21,7 +21,7 @@ public sealed class ApiClientService
     public ApiClientService(OfflineSyncDatabase offlineDb)
     {
         _offlineDb = offlineDb;
-        _http = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
+        _http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
     }
 
     public bool IsAuthenticated => !string.IsNullOrWhiteSpace(AccessToken) && CurrentUser is not null;
