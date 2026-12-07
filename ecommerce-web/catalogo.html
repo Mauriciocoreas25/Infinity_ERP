@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Catálogo — Ferretería La Carmenza</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" />
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet" />
+    <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+<div id="site-header"></div>
+
+<main class="container my-4">
+    <nav aria-label="breadcrumb" class="mb-3 small">
+        <ol class="breadcrumb mb-0">
+            <li class="breadcrumb-item"><a href="index.html">Inicio</a></li>
+            <li class="breadcrumb-item active fw-semibold">Catálogo de Productos</li>
+        </ol>
+    </nav>
+
+    <div class="row g-4">
+        <!-- Sidebar de Filtros -->
+        <aside class="col-lg-3">
+            <div class="bg-white p-3 rounded-3 border shadow-sm">
+                <h2 class="h6 fw-bold mb-3 pb-2 border-bottom" style="color:var(--flc-navy);">
+                    <i class="bi bi-funnel-fill text-primary me-1"></i> Filtrar Productos
+                </h2>
+
+                <div class="mb-3">
+                    <label class="form-label small fw-bold">Palabra clave o SKU</label>
+                    <input id="q-input" class="form-control form-control-sm" placeholder="Ej. martillo, clavo, PVC..." />
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label small fw-bold">Departamento</label>
+                    <select id="cat-select" class="form-select form-select-sm">
+                        <option value="">Todos los departamentos (13)</option>
+                    </select>
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label small fw-bold">Marca</label>
+                    <select id="marca-select" class="form-select form-select-sm">
+                        <option value="">Todas las marcas</option>
+                    </select>
+                </div>
+
+                <div class="form-check mb-2">
+                    <input class="form-check-input" type="checkbox" id="chk-destacados" />
+                    <label class="form-check-label small fw-semibold" for="chk-destacados">Solo destacados</label>
+                </div>
+                <div class="form-check mb-3">
+                    <input class="form-check-input" type="checkbox" id="chk-caja" />
+                    <label class="form-check-label small fw-semibold" for="chk-caja">Con precio especial por caja</label>
+                </div>
+
+                <div class="d-grid gap-2">
+                    <button id="btn-filtrar" class="btn btn-carmenza-blue btn-sm">Aplicar Filtros</button>
+                    <a href="catalogo.html" class="btn btn-outline-secondary btn-sm">Limpiar</a>
+                </div>
+            </div>
+        </aside>
+
+        <!-- Grilla de Resultados -->
+        <section class="col-lg-9">
+            <div class="d-flex justify-content-between align-items-center mb-3 bg-white px-3 py-2 rounded-3 border">
+                <div class="small text-muted">Mostrando <strong id="count-lbl">0</strong> producto(s)</div>
+                <div class="small text-muted"><i class="bi bi-check-circle-fill text-success me-1"></i>Existencias actualizadas</div>
+            </div>
+            <div id="catalogo-grid" class="row g-3"></div>
+        </section>
+    </div>
+</main>
+
+<div id="site-footer"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script src="js/config.js"></script>
+<script src="js/api.js"></script>
+<script src="js/cart.js"></script>
+<script src="js/layout.js"></script>
+<script>
+const urlParams = new URLSearchParams(window.location.search);
+
+async function cargarProductos() {
+    const q = document.getElementById("q-input").value.trim();
+    const idCategoria = document.getElementById("cat-select").value;
+    const idMarca = document.getElementById("marca-select").value;
+    const destacados = document.getElementById("chk-destacados").checked;
+    const soloCaja = document.getElementById("chk-caja").checked;
+
+    const grid = document.getElementById("catalogo-grid");
+    grid.innerHTML = `<div class="col-12 text-muted small py-3">Consultando catálogo...</div>`;
+
+    try {
+        let items = await FerreteriaApi.getCatalogo({ q, idCategoria, idMarca, destacados });
+        if (soloCaja) {
+            items = items.filter(p => p.precio_caja && Number(p.precio_caja) > 0);
+        }
+        document.getElementById("count-lbl").textContent = items.length;
+        if (items.length === 0) {
+            grid.innerHTML = `<div class="col-12"><div class="alert alert-light border">No se encontraron artículos con esos filtros.</div></div>`;
+            return;
+        }
+        grid.innerHTML = items.map(p => FerreteriaUI.renderProductCard(p, "col-sm-6 col-xl-4")).join("");
+    } catch (e) {
+        grid.innerHTML = `<div class="col-12"><div class="alert alert-warning">${e.message}</div></div>`;
+    }
+}
+
+document.addEventListener("DOMContentLoaded", async () => {
+    FerreteriaUI.renderHeader("catalogo");
+    FerreteriaUI.renderFooter();
+
+    if (urlParams.get("q")) document.getElementById("q-input").value = urlParams.get("q");
+    if (urlParams.get("destacados") === "1") document.getElementById("chk-destacados").checked = true;
+    if (urlParams.get("solo_caja") === "1") document.getElementById("chk-caja").checked = true;
+
+    try {
+        const [cats, marcas] = await Promise.all([FerreteriaApi.getCategorias(), FerreteriaApi.getMarcas()]);
+        const selC = document.getElementById("cat-select");
+        cats.forEach(c => {
+            const opt = document.createElement("option");
+            opt.value = c.id_categoria;
+            opt.textContent = c.nombre;
+            selC.appendChild(opt);
+        });
+        if (urlParams.get("categoria")) selC.value = urlParams.get("categoria");
+
+        const selM = document.getElementById("marca-select");
+        marcas.forEach(m => {
+            const opt = document.createElement("option");
+            opt.value = m.id_marca;
+            opt.textContent = m.nombre;
+            selM.appendChild(opt);
+        });
+        if (urlParams.get("marca")) selM.value = urlParams.get("marca");
+    } catch {}
+
+    document.getElementById("btn-filtrar").addEventListener("click", cargarProductos);
+    document.getElementById("q-input").addEventListener("keydown", e => { if (e.key === "Enter") cargarProductos(); });
+    cargarProductos();
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,159 @@
+@inherits LayoutComponentBase
+@inject ApiClientService Api
+@inject NavigationManager Nav
+
+@if (!Api.IsAuthenticated || EsPantallaPos)
+{
+    @Body
+}
+else
+{
+    <div class="sap-root">
+        <header class="sap-shellbar">
+            <div class="sap-shell-brand">
+                <div class="sap-logo-badge"><i class="bi bi-wrench-adjustable"></i></div>
+                <span class="sap-shell-title">Ferretería La Carmenza</span>
+                <span class="brand-accent-dots" title="Identidad Ferretería La Carmenza">
+                    <span style="background:#D97706;"></span>
+                    <span style="background:#B91C1C;"></span>
+                    <span style="background:#059669;"></span>
+                </span>
+            </div>
+
+            <div style="display:flex; align-items:center; gap:12px;">
+                @if (Api.IsOnline)
+                {
+                    <span class="badge badge-ok">
+                        <i class="bi bi-check-circle-fill"></i> En línea
+                    </span>
+                }
+                else
+                {
+                    <span class="badge badge-warn">
+                        <i class="bi bi-wifi-off"></i> Sin conexión (@Api.VentasOfflinePendientes pendientes)
+                    </span>
+                }
+
+                @if (Api.VentasOfflinePendientes > 0)
+                {
+                    <button class="btn btn-gold" style="padding:4px 10px; font-size:11.5px;" @onclick="SincronizarOffline">
+                        <i class="bi bi-arrow-repeat"></i> Sincronizar (@Api.VentasOfflinePendientes)
+                    </button>
+                }
+
+                <button class="btn btn-primary" style="padding:6px 12px; font-size:12px;" @onclick='() => Nav.NavigateTo("/pos")'>
+                    <i class="bi bi-upc-scan"></i> Punto de Venta
+                </button>
+
+                <div style="display:flex; align-items:center; gap:8px; padding-left:10px; border-left:1px solid var(--border-color);">
+                    <div class="sap-avatar">@InicialesUsuario</div>
+                    <div style="line-height:1.15;">
+                        <div style="font-size:12px; font-weight:700; color:var(--text-main);">@Api.CurrentUser?.NombreCompleto</div>
+                        <div style="font-size:11px; color:var(--text-muted);">@Api.CurrentUser?.Rol</div>
+                    </div>
+                </div>
+            </div>
+        </header>
+
+        <div class="app-shell">
+            <aside class="sidebar">
+                <div class="nav-section">Operación Diaria</div>
+                <NavLink class="nav-link" href="/" Match="NavLinkMatch.All">
+                    <i class="bi bi-speedometer2"></i><span>Resumen Financiero</span>
+                </NavLink>
+                <NavLink class="nav-link" href="/pos">
+                    <i class="bi bi-cash-register"></i><span>Punto de Venta</span>
+                </NavLink>
+                <NavLink class="nav-link" href="/ventas">
+                    <i class="bi bi-receipt-cutoff"></i><span>Historial de Ventas</span>
+                </NavLink>
+                <NavLink class="nav-link" href="/cotizaciones">
+                    <i class="bi bi-file-earmark-text"></i><span>Cotizaciones</span>
+                </NavLink>
+                <NavLink class="nav-link" href="/pedidos-web">
+                    <i class="bi bi-bag-check"></i><span>Pedidos Web</span>
+                </NavLink>
+
+                <div class="nav-section">Inventario y Compras</div>
+                <NavLink class="nav-link" href="/productos">
+                    <i class="bi bi-box-seam"></i><span>Productos y Viñetas</span>
+                </NavLink>
+                <NavLink class="nav-link" href="/kardex">
+                    <i class="bi bi-arrow-left-right"></i><span>Kardex de Inventario</span>
+                </NavLink>
+                <NavLink class="nav-link" href="/conteos">
+                    <i class="bi bi-clipboard2-check"></i><span>Conteos y Mermas</span>
+                </NavLink>
+                @if (Api.CurrentUser?.Rol == "Admin")
+                {
+                    <NavLink class="nav-link" href="/compras-cxp">
+                        <i class="bi bi-truck"></i><span>Compras y CxP</span>
+                    </NavLink>
+                    <NavLink class="nav-link" href="/cambios-precio">
+                        <i class="bi bi-tags"></i><span>Cambios de Precio</span>
+                    </NavLink>
+                }
+
+                <div class="nav-section">Administración</div>
+                <NavLink class="nav-link" href="/clientes">
+                    <i class="bi bi-people"></i><span>Clientes y CxC</span>
+                </NavLink>
+                @if (Api.CurrentUser?.Rol == "Admin")
+                {
+                    <NavLink class="nav-link" href="/reportes">
+                        <i class="bi bi-file-earmark-spreadsheet"></i><span>Reportes Excel</span>
+                    </NavLink>
+                    <NavLink class="nav-link" href="/usuarios">
+                        <i class="bi bi-person-gear"></i><span>Usuarios</span>
+                    </NavLink>
+                }
+
+                <div style="margin-top:auto; padding-top:10px; border-top:1px solid var(--border-color);">
+                    <button class="btn btn-danger" style="width:100%;" @onclick="CerrarSesion">
+                        <i class="bi bi-box-arrow-left"></i> Cerrar Sesión
+                    </button>
+                </div>
+            </aside>
+
+            <main class="main-content">
+                @Body
+            </main>
+        </div>
+    </div>
+}
+
+@code {
+    private bool EsPantallaPos => Nav.Uri.TrimEnd('/').EndsWith("/pos", StringComparison.OrdinalIgnoreCase);
+
+    private string InicialesUsuario
+    {
+        get
+        {
+            var nombre = Api.CurrentUser?.NombreCompleto ?? "US";
+            var partes = nombre.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            return partes.Length >= 2
+                ? $"{char.ToUpper(partes[0][0])}{char.ToUpper(partes[1][0])}"
+                : nombre[..Math.Min(2, nombre.Length)].ToUpperInvariant();
+        }
+    }
+
+    protected override void OnInitialized()
+    {
+        if (!Api.IsAuthenticated && !Nav.Uri.EndsWith("/login", StringComparison.OrdinalIgnoreCase))
+        {
+            Nav.NavigateTo("/login");
+        }
+    }
+
+    private async Task SincronizarOffline()
+    {
+        await Api.SincronizarColaOfflineAsync();
+        StateHasChanged();
+    }
+
+    private void CerrarSesion()
+    {
+        Api.Logout();
+        Nav.NavigateTo("/login");
+    }
+}

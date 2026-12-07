@@ -1,0 +1,1243 @@
+@page "/pos"
+@implements IDisposable
+@inject ApiClientService Api
+@inject ThermalPrintService Printer
+@inject IJSRuntime JS
+@inject NavigationManager Nav
+
+<div class="pos-screen">
+    <!-- BARRA SUPERIOR DE TIPOS DE DOCUMENTOS (F1 - F8) -->
+    <header class="doc-bar">
+        <button class="btn" style="padding:6px 10px; font-size:12px;" @onclick='() => Nav.NavigateTo("/")'><i class="bi bi-arrow-left"></i> Menú</button>
+        <div style="width:1px; height:22px; background:var(--border-strong); margin:0 2px;"></div>
+
+        @foreach (var doc in _tiposDocumento)
+        {
+            <button class="doc-btn @(_tipoDocActivo.Codigo == doc.Codigo ? "active" : "")"
+                    @onclick="() => SeleccionarDocumento(doc)">
+                <span class="kbd-chip">@doc.Tecla</span>
+                <span>@doc.Etiqueta</span>
+            </button>
+        }
+
+        <div style="margin-left:auto; display:flex; align-items:center; gap:6px;">
+            @if (_cajaActiva?.Activa == true)
+            {
+                <span class="badge badge-ok"><i class="bi bi-unlock-fill"></i> Turno #@_cajaActiva.Corte?.IdCorte</span>
+            }
+            else
+            {
+                <span class="badge badge-danger" style="cursor:pointer;" @onclick="() => AbrirModalAperturaTurno(false)"><i class="bi bi-lock-fill"></i> Sin Turno</span>
+            }
+            <span class="badge @(Api.IsOnline ? "badge-ok" : "badge-warn")">
+                @(Api.IsOnline ? "En línea" : $"Sin conexión ({Api.VentasOfflinePendientes})")
+            </span>
+        </div>
+    </header>
+
+    <div class="pos-workspace">
+    @if (!string.IsNullOrWhiteSpace(_alerta))
+    {
+        <div class="badge @(_alertaOk ? "badge-ok" : "badge-danger")" style="width:100%; padding:8px 12px;">
+            <i class="bi @(_alertaOk ? "bi-check-circle-fill" : "bi-exclamation-triangle-fill")"></i> @_alerta
+        </div>
+    }
+
+    <!-- 2. CUERPO PRINCIPAL LIMPIO: TABLA UPC/CARRITO + MENÚ LATERAL DERECHO -->
+    <div class="pos-body-grid">
+        <!-- Panel Central Limpio -->
+        <section class="card" style="display:flex; flex-direction:column; padding:0; overflow:hidden;">
+            <div style="padding:10px 14px; background:var(--header-bg); border-bottom:1px solid var(--border-color); display:flex; justify-content:space-between; align-items:center;">
+                <div>
+                    <strong style="color:var(--text-main); font-size:15px;">@_tipoDocActivo.TituloImpresion</strong>
+                    <span style="margin-left:10px; font-size:12px; color:var(--text-muted);">
+                        Escanea o digita en <b>UPC + Enter</b> · Presiona <b>[Espacio]</b> para abrir el buscador
+                    </span>
+                </div>
+                <span class="mono" style="font-size:12px; color:var(--text-muted);">Cajero: @Api.CurrentUser?.NombreCompleto</span>
+            </div>
+
+            <!-- Tabla con Columna UPC desbloqueada -->
+            <div style="flex:1; overflow-y:auto;">
+                <table class="table">
+                    <thead>
+                        <tr>
+                            <th style="width:185px;">UPC / Código Barras</th>
+                            <th>Artículo / Presentación</th>
+                            <th style="width:115px;">Cantidad</th>
+                            <th style="width:110px; text-align:right;">P. Unitario</th>
+                            <th style="width:115px; text-align:right;">Subtotal</th>
+                            <th style="width:44px;"></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <!-- FILA ACTIVA DE CAPTURA DIRECTA (UPC -> CANTIDAD -> CARRITO -> UPC) -->
+                        <tr class="upc-capture-row">
+                            <td>
+                                <input id="pos-upc-input"
+                                       class="input mono"
+                                       style="font-weight:700;"
+                                       placeholder="UPC + Enter / [Espacio]"
+                                       @bind="_upcInput"
+                                       @bind:event="oninput"
+                                       @onkeydown="OnUpcKeyDown" />
+                            </td>
+                            @if (_productoEnCaptura is not null)
+                            {
+                                <td>
+                                    <div style="font-weight:800; color:var(--text-main);">@_productoEnCaptura.Nombre</div>
+                                    <div style="display:flex; align-items:center; gap:8px; margin-top:4px;">
+                                        @if (_productoEnCaptura.SoportaModoCaja)
+                                        {
+                                            <div class="pill-toggle">
+                                                <button class="@(!_capturaModoCaja ? "active" : "")" @onclick="() => { _capturaModoCaja = false; FocusQty(); }">
+                                                    @_productoEnCaptura.UnidadBaseNombre ($@_productoEnCaptura.PrecioDetalle.ToString("0.00"))
+                                                </button>
+                                                <button class="@(_capturaModoCaja ? "active" : "")" @onclick="() => { _capturaModoCaja = true; FocusQty(); }">
+                                                    Caja x @_productoEnCaptura.CantidadPorEmpaque?.ToString("0.##") ($@_productoEnCaptura.PrecioCajaEfectivo.ToString("0.00"))
+                                                </button>
+                                            </div>
+                                        }
+                                        else
+                                        {
+                                            <span class="badge badge-info">@_productoEnCaptura.UnidadBaseNombre</span>
+                                        }
+                                        <span class="mono" style="font-size:11px; color:var(--text-muted);">
+                                            Disp: @_productoEnCaptura.StockDisponible.ToString("0.###") @_productoEnCaptura.UnidadBaseAbrev
+                                        </span>
+                                    </div>
+                                </td>
+                                <td>
+                                    <input id="pos-qty-input"
+                                           class="input num"
+                                           style="font-weight:800; border:2px solid var(--primary);"
+                                           type="number"
+                                           step="@(_productoEnCaptura.EsGranel && !_capturaModoCaja ? "0.25" : "1")"
+                                           min="0.001"
+                                           @bind="_cantidadEnCaptura"
+                                           @bind:event="oninput"
+                                           @onkeydown="OnCapturaCantidadKeyDown" />
+                                </td>
+                                <td class="num" style="text-align:right; font-weight:700;">$@_precioCaptura.ToString("0.00")</td>
+                                <td class="num" style="text-align:right; font-weight:800; color:var(--primary);">$@_subtotalCaptura.ToString("0.00")</td>
+                                <td>
+                                    <button class="btn btn-primary" style="padding:3px 7px;" title="Agregar [Enter]" @onclick="ConfirmarCapturaAlCarrito"><i class="bi bi-check-lg"></i></button>
+                                </td>
+                            }
+                            else
+                            {
+                                <td colspan="4" style="font-size:12px; color:var(--text-muted);">
+                                    @if (_carrito.Count == 0)
+                                    {
+                                        <span>Listo para escanear código de barras o presionar <b>[Barra Espaciadora]</b> para buscar por nombre...</span>
+                                    }
+                                    else
+                                    {
+                                        <span><b>@_carrito.Count</b> artículo(s) en documento · Presiona <b>[F10]</b> para cobrar y previsualizar.</span>
+                                    }
+                                </td>
+                                <td></td>
+                            }
+                        </tr>
+
+                        <!-- LÍNEAS DEL CARRITO -->
+                        @foreach (var linea in _carrito)
+                        {
+                            <tr>
+                                <td class="mono" style="font-weight:700; color:var(--text-main);">
+                                    @(linea.Producto.CodigoBarras ?? linea.Producto.SkuInterno)
+                                </td>
+                                <td>
+                                    <div style="font-weight:700; color:var(--text-main);">@linea.Producto.Nombre</div>
+                                    <div style="display:flex; align-items:center; gap:8px; margin-top:4px;">
+                                        @if (linea.Producto.SoportaModoCaja)
+                                        {
+                                            <div class="pill-toggle">
+                                                <button class="@(!linea.EsModoCaja ? "active" : "")" @onclick="() => linea.EsModoCaja = false">
+                                                    @linea.Producto.UnidadBaseNombre ($@linea.Producto.PrecioDetalle.ToString("0.00"))
+                                                </button>
+                                                <button class="@(linea.EsModoCaja ? "active" : "")" @onclick="() => linea.EsModoCaja = true">
+                                                    Caja x @linea.Producto.CantidadPorEmpaque?.ToString("0.##") ($@linea.Producto.PrecioCajaEfectivo.ToString("0.00"))
+                                                </button>
+                                            </div>
+                                        }
+                                        else
+                                        {
+                                            <span class="badge badge-info">@linea.Producto.UnidadBaseNombre</span>
+                                        }
+                                        <span class="mono" style="font-size:11px; color:var(--text-muted);">
+                                            Disp: @linea.Producto.StockDisponible.ToString("0.###") @linea.Producto.UnidadBaseAbrev
+                                        </span>
+                                    </div>
+                                </td>
+                                <td>
+                                    <input class="input num"
+                                           type="number"
+                                           step="@(linea.Producto.EsGranel && !linea.EsModoCaja ? "0.25" : "1")"
+                                           min="0.001"
+                                           @bind="linea.Cantidad"
+                                           @onkeydown="OnLineaCantidadKeyDown" />
+                                </td>
+                                <td class="num" style="text-align:right;">$@linea.PrecioUnitario.ToString("0.00")</td>
+                                <td class="num" style="text-align:right; font-weight:800; color:var(--text-main);">$@linea.Subtotal.ToString("0.00")</td>
+                                <td>
+                                    <button class="btn btn-danger" style="padding:3px 7px;" title="Quitar" @onclick="() => _carrito.Remove(linea)"><i class="bi bi-trash"></i></button>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+
+            <!-- Barra Inferior de Totales -->
+            <div style="padding:12px 16px; background:var(--header-bg); border-top:2px solid var(--border-strong); display:flex; justify-content:space-between; align-items:center; gap:16px;">
+                <div style="display:flex; gap:18px; align-items:center; font-size:13px;">
+                    <div>Neto: <b class="num">$@_subtotalNeto.ToString("0.00")</b></div>
+                    <div>IVA 13%: <b class="num">$@_iva.ToString("0.00")</b></div>
+                    <div style="display:flex; align-items:center; gap:6px;">
+                        <span>Desc. ($):</span>
+                        <input class="input num" style="width:84px; padding:4px 8px; text-align:right;" type="number" step="0.25" min="0" @bind="_descuentoGlobal" />
+                    </div>
+                </div>
+                <div style="display:flex; align-items:baseline; gap:10px;">
+                    <span style="font-weight:800; font-size:15px; color:var(--text-muted);">TOTAL A COBRAR</span>
+                    <span class="num" style="font-weight:900; font-size:32px; color:var(--primary);">$@_totalFinal.ToString("0.00")</span>
+                </div>
+            </div>
+        </section>
+
+        <!-- 3. MENÚ LATERAL DERECHO CON ICONOS Y ATAJOS -->
+        <aside class="pos-action-rail">
+            <button class="rail-btn rail-btn-cobrar" disabled="@(_carrito.Count == 0)" @onclick="IniciarCobroF10">
+                <span><i class="bi bi-cash-coin" style="margin-right:6px;"></i>COBRAR</span>
+                <span class="kbd-chip" style="background:rgba(255,255,255,.22); color:#fff;">F10</span>
+            </button>
+
+            <div class="nav-section" style="margin:6px 2px 2px;">Operaciones de Caja</div>
+            <button class="rail-btn" @onclick="() => AbrirBuscadorModalAsync(string.Empty)">
+                <span><i class="bi bi-search" style="margin-right:6px; color:var(--brand-blue);"></i>Buscar Artículo</span>
+                <span class="kbd-chip">Espacio</span>
+            </button>
+            <button class="rail-btn" @onclick="AbrirModalRetiro">
+                <span><i class="bi bi-wallet2" style="margin-right:6px; color:var(--brand-blue);"></i>Retiro de Efectivo</span>
+                <span class="kbd-chip">Ctrl+R</span>
+            </button>
+            <button class="rail-btn" @onclick="ActivarDevolucion">
+                <span><i class="bi bi-arrow-return-left" style="margin-right:6px; color:var(--brand-blue);"></i>Devoluciones (NC)</span>
+                <span class="kbd-chip">Ctrl+D</span>
+            </button>
+            <button class="rail-btn" @onclick="ReimprimirUltimo">
+                <span><i class="bi bi-printer" style="margin-right:6px; color:var(--brand-blue);"></i>Reimprimir Doc.</span>
+                <span class="kbd-chip">Ctrl+P</span>
+            </button>
+            <button class="rail-btn" @onclick="EjecutarAbrirGaveta">
+                <span><i class="bi bi-inbox-fill" style="margin-right:6px; color:var(--brand-blue);"></i>Abrir Gaveta</span>
+                <span class="kbd-chip">Ctrl+G</span>
+            </button>
+            <button class="rail-btn" @onclick="AbrirModalMerma">
+                <span><i class="bi bi-box-arrow-up-right" style="margin-right:6px; color:var(--warning-text);"></i>Salida / Merma</span>
+                <span class="kbd-chip">Ctrl+M</span>
+            </button>
+
+            <div class="nav-section" style="margin:6px 2px 2px;">Turnos y Control</div>
+            <button class="rail-btn" @onclick="AbrirCorteXAsync">
+                <span><i class="bi bi-file-earmark-ruled" style="margin-right:6px; color:var(--text-muted);"></i>Corte X (Parcial)</span>
+                <span class="kbd-chip">F11</span>
+            </button>
+            <button class="rail-btn" @onclick="AbrirCorteZAsync">
+                <span><i class="bi bi-lock-fill" style="margin-right:6px; color:var(--danger-text);"></i>Corte Z (Cierre)</span>
+                <span class="kbd-chip">F12</span>
+            </button>
+            <button class="rail-btn" @onclick="LimpiarVenta">
+                <span><i class="bi bi-eraser" style="margin-right:6px; color:var(--text-muted);"></i>Nueva Venta</span>
+                <span class="kbd-chip">F9</span>
+            </button>
+
+            <div style="margin-top:auto;">
+                <button class="rail-btn" style="color:var(--danger-text); border-color:var(--danger-border);" @onclick="CerrarSesion">
+                    <span><i class="bi bi-box-arrow-left" style="margin-right:6px;"></i>Cerrar Sesión</span>
+                    <span class="kbd-chip">Ctrl+Q</span>
+                </button>
+            </div>
+        </aside>
+    </div>
+    </div>
+</div>
+
+<!-- =========================================================================
+     MODAL 1: BUSCADOR DE ARTÍCULOS CON TABLA SCROLLEABLE (BARRA ESPACIADORA)
+     ========================================================================= -->
+@if (_mostrarBuscador)
+{
+    <div class="modal-backdrop">
+        <div class="modal-card" style="width:780px; max-height:86vh; display:flex; flex-direction:column;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+                <div>
+                    <h3 style="margin:0; color:var(--text-main);">Buscador de Artículos</h3>
+                    <span style="font-size:12px; color:var(--text-muted);">Usa <b>Flechas Arriba / Abajo</b> para navegar · <b>Enter</b> para agregar · <b>Esc</b> para cerrar</span>
+                </div>
+                <button class="btn" @onclick="CerrarBuscador">Cerrar [Esc]</button>
+            </div>
+
+            <input id="modal-search-input"
+                   class="input"
+                   style="margin-bottom:10px; font-size:15px;"
+                   placeholder="Escribe nombre, categoría o código SKU..."
+                   value="@_terminoBuscador"
+                   @oninput="OnTerminoBuscadorInput"
+                   @onkeydown="OnBuscadorKeyDown" />
+
+            <div style="flex:1; max-height:52vh; overflow-y:auto; border:1px solid var(--border-color); border-radius:8px;">
+                <table class="table">
+                    <thead style="position:sticky; top:0; z-index:2;">
+                        <tr>
+                            <th style="width:120px;">UPC / SKU</th>
+                            <th>Descripción</th>
+                            <th>Categoría</th>
+                            <th style="text-align:right;">Detalle</th>
+                            <th style="text-align:right;">Caja</th>
+                            <th style="text-align:right;">Stock</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @if (_resultadosBuscador.Count == 0)
+                        {
+                            <tr><td colspan="6" style="text-align:center; padding:24px; color:var(--text-muted);">No hay coincidencias.</td></tr>
+                        }
+                        @for (int i = 0; i < _resultadosBuscador.Count; i++)
+                        {
+                            var idx = i;
+                            var p = _resultadosBuscador[idx];
+                            <tr class="@(idx == _indiceBuscador ? "search-row-selected" : "")"
+                                style="cursor:pointer;"
+                                @onclick="() => SeleccionarDesdeBuscador(p)">
+                                <td class="mono">@(p.CodigoBarras ?? p.SkuInterno)</td>
+                                <td style="font-weight:700; color:var(--text-main);">@p.Nombre</td>
+                                <td style="font-size:12px;">@p.CategoriaNombre</td>
+                                <td class="num" style="text-align:right; font-weight:700;">$@p.PrecioDetalle.ToString("0.00")</td>
+                                <td class="num" style="text-align:right;">@(p.SoportaModoCaja ? $"${p.PrecioCajaEfectivo:0.00}" : "-")</td>
+                                <td class="num" style="text-align:right;">
+                                    <span class="badge @(p.StockDisponible > 0 ? "badge-ok" : "badge-danger")">
+                                        @p.StockDisponible.ToString("0.###") @p.UnidadBaseAbrev
+                                    </span>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+}
+
+<!-- =========================================================================
+     MODAL 2: COBRO (F10) -> PASA A PREVISUALIZACIÓN DE DOCUMENTO
+     ========================================================================= -->
+@if (_mostrarCobro)
+{
+    <div class="modal-backdrop">
+        <div class="modal-card">
+            <h3 style="margin:0 0 4px; color:var(--text-main);">Cobrar @_tipoDocActivo.Etiqueta</h3>
+            <p style="margin:0 0 12px; font-size:13px; color:var(--text-muted);">Total a pagar: <b class="num" style="color:var(--primary); font-size:18px;">$@_totalFinal.ToString("0.00")</b></p>
+
+            <div style="display:flex; flex-direction:column; gap:10px;">
+                @if (_tipoDocActivo.Codigo == "Cotizacion")
+                {
+                    <div>
+                        <label style="font-size:12px; font-weight:700;">Nombre del Cliente / Obra</label>
+                        <input id="cobro-recibido-input" class="input" @bind="_clienteLibre" @onkeydown="OnCobroKeyDown" />
+                    </div>
+                }
+                else
+                {
+                    @if (_tipoDocActivo.Codigo == "Anticipo" || _tipoDocActivo.Codigo == "CCF")
+                    {
+                        <div>
+                            <label style="font-size:12px; font-weight:700;">Cliente (@(_tipoDocActivo.Codigo == "Anticipo" ? "Se registrará el saldo en CxC" : "Fiscal"))</label>
+                            <select class="input" @bind="_idClienteSeleccionado">
+                                @foreach (var cl in _clientes)
+                                {
+                                    <option value="@cl.IdCliente">@cl.Nombre @(string.IsNullOrWhiteSpace(cl.Documento) ? "" : $"({cl.Documento})")</option>
+                                }
+                            </select>
+                        </div>
+                    }
+                    <div>
+                        <label style="font-size:12px; font-weight:700;">Método de Pago</label>
+                        <select class="input" @bind="_metodoPago">
+                            <option value="Efectivo">Efectivo</option>
+                            <option value="Tarjeta">Tarjeta</option>
+                            <option value="Transferencia">Transferencia</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label style="font-size:12px; font-weight:700;">
+                            @(_tipoDocActivo.Codigo == "Anticipo"
+                                ? "Anticipo / Prima recibida hoy ($) — El resto pasa a CxC"
+                                : "Efectivo / Monto Recibido ($) — Presiona Enter para Previsualizar")
+                        </label>
+                        <input id="cobro-recibido-input" class="input num" style="font-size:20px; font-weight:800;" type="number" step="0.25" min="0" @bind="_montoRecibido" @onkeydown="OnCobroKeyDown" />
+                    </div>
+                    <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                        @if (_tipoDocActivo.Codigo == "Anticipo")
+                        {
+                            <button class="btn" @onclick="() => _montoRecibido = FinancialRoundingHelper.Round2(_totalFinal * 0.50m)">50% Anticipo</button>
+                            <button class="btn" @onclick="() => _montoRecibido = FinancialRoundingHelper.Round2(_totalFinal * 0.25m)">25% Anticipo</button>
+                            <button class="btn" @onclick="() => _montoRecibido = 0m">$0 (Todo a CxC)</button>
+                        }
+                        else
+                        {
+                            <button class="btn" @onclick="() => _montoRecibido = _totalFinal">Exacto</button>
+                            <button class="btn" @onclick="() => _montoRecibido = 5">$5</button>
+                            <button class="btn" @onclick="() => _montoRecibido = 10">$10</button>
+                            <button class="btn" @onclick="() => _montoRecibido = 20">$20</button>
+                            <button class="btn" @onclick="() => _montoRecibido = 50">$50</button>
+                            <button class="btn" @onclick="() => _montoRecibido = 100">$100</button>
+                        }
+                    </div>
+                    @if (_tipoDocActivo.Codigo == "Anticipo")
+                    {
+                        var saldoCxc = Math.Max(0m, FinancialRoundingHelper.Round2(_totalFinal - _montoRecibido));
+                        <div style="display:flex; justify-content:space-between; font-size:16px; font-weight:800; padding:6px 10px; background:var(--warning-bg); border-radius:8px; color:var(--warning-text);">
+                            <span>SALDO PENDIENTE (CxC):</span>
+                            <span class="num">$@saldoCxc.ToString("0.00")</span>
+                        </div>
+                    }
+                    else
+                    {
+                        <div style="display:flex; justify-content:space-between; font-size:19px; font-weight:800; padding:6px 0;">
+                            <span>CAMBIO:</span>
+                            <span class="num" style="color:var(--primary);">$@Math.Max(0m, _montoRecibido - _totalFinal).ToString("0.00")</span>
+                        </div>
+                    }
+                }
+
+                <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:4px;">
+                    <button class="btn" @onclick="() => { _mostrarCobro = false; FocusUpc(); }">Cancelar [Esc]</button>
+                    <button class="btn btn-primary" disabled="@_procesando" @onclick="ProcesarYAbrirPrevisualizacionAsync">
+                        @(_procesando ? "Procesando..." : "Previsualizar Documento [Enter]")
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+<!-- =========================================================================
+     MODAL 3: PREVISUALIZACIÓN -> ENTER = ABRIR GAVETA + IMPRIMIR TICKET
+     ========================================================================= -->
+@if (_mostrarPreview && _ventaPreview is not null)
+{
+    <div class="modal-backdrop">
+        <div class="modal-card" style="width:420px;">
+            <h3 style="margin:0 0 8px; color:var(--text-main);">Previsualización del Documento</h3>
+
+            <div class="ticket-preview-paper">
+                <div style="text-align:center; font-weight:800; font-size:14px;">FERRETERÍA LA CARMENZA</div>
+                <div style="text-align:center; font-size:11px;">Ruta Militar, Ent. Col. La Carmenza</div>
+                <div style="text-align:center; font-weight:800; margin:4px 0;">@_tituloDocPreview</div>
+                <div style="text-align:center; margin-bottom:6px;">Comp: <b>@_ventaPreview.NumComprobante</b></div>
+                @if (_ventaPreview.EsOffline)
+                {
+                    <div style="text-align:center; font-weight:800; color:#B91C1C;">** CONTINGENCIA OFFLINE **</div>
+                }
+                <div>Fecha: @DateTime.Now.ToString("dd/MM/yyyy HH:mm")</div>
+                <div>Cajero: @Api.CurrentUser?.NombreCompleto</div>
+                <hr style="border:none; border-top:1px dashed #78716C; margin:6px 0;" />
+                @foreach (var item in _lineasPreview)
+                {
+                    <div style="font-weight:700;">@item.Producto.Nombre</div>
+                    <div style="display:flex; justify-content:space-between; margin-bottom:4px;">
+                        <span>@item.Cantidad.ToString("0.###") @item.Presentacion × $@item.PrecioUnitario.ToString("0.00")</span>
+                        <span>$@item.Subtotal.ToString("0.00")</span>
+                    </div>
+                }
+                <hr style="border:none; border-top:1px dashed #78716C; margin:6px 0;" />
+                <div style="display:flex; justify-content:space-between;"><span>SUBTOTAL NETO:</span><span>$@_ventaPreview.Subtotal.ToString("0.00")</span></div>
+                <div style="display:flex; justify-content:space-between;"><span>IVA (13%):</span><span>$@_ventaPreview.Impuesto.ToString("0.00")</span></div>
+                <div style="display:flex; justify-content:space-between; font-size:15px; font-weight:800; margin-top:4px;"><span>TOTAL:</span><span>$@_ventaPreview.Total.ToString("0.00")</span></div>
+                @if (_ventaPreview.SaldoPendiente > 0)
+                {
+                    <div style="display:flex; justify-content:space-between; font-weight:700;"><span>ANTICIPO RECIBIDO:</span><span>$@_ventaPreview.MontoAbonado.ToString("0.00")</span></div>
+                    <div style="display:flex; justify-content:space-between; font-weight:800; color:#B45309;"><span>SALDO PENDIENTE (CxC):</span><span>$@_ventaPreview.SaldoPendiente.ToString("0.00")</span></div>
+                }
+                else
+                {
+                    <div style="display:flex; justify-content:space-between;"><span>RECIBIDO:</span><span>$@_ventaPreview.MontoPagado.ToString("0.00")</span></div>
+                    <div style="display:flex; justify-content:space-between; font-weight:800;"><span>CAMBIO:</span><span>$@_ventaPreview.Cambio.ToString("0.00")</span></div>
+                }
+                <div style="text-align:center; margin-top:8px;">¡Gracias por su compra!</div>
+            </div>
+
+            <div style="display:flex; flex-direction:column; gap:8px; margin-top:12px;">
+                <button id="btn-confirmar-gaveta-imprimir"
+                        class="btn btn-primary"
+                        style="padding:12px; font-size:14px;"
+                        @onclick="AbrirGavetaEImprimirAsync"
+                        @onkeydown="OnPreviewKeyDown">
+                    [ENTER] Abrir Gaveta e Imprimir Documento
+                </button>
+                <button class="btn" @onclick="CerrarPreviewSinImprimir">Solo Cerrar [Esc]</button>
+            </div>
+        </div>
+    </div>
+}
+
+<!-- =========================================================================
+     MODALES RÁPIDOS DEL MENÚ LATERAL: RETIRO (Ctrl+R), MERMA (Ctrl+M), CORTE X (F11)
+     ========================================================================= -->
+@if (_mostrarRetiro)
+{
+    <div class="modal-backdrop">
+        <div class="modal-card">
+            <h3 style="margin:0 0 12px;">Retiro / Movimiento de Efectivo</h3>
+            <div style="display:flex; flex-direction:column; gap:10px;">
+                <select class="input" @bind="_retiroTipo">
+                    <option value="Retiro">Retiro de Efectivo (Caja -> Bóveda)</option>
+                    <option value="Gasto">Gasto Menor de Caja</option>
+                    <option value="Ingreso">Ingreso de Sencillo</option>
+                </select>
+                <input class="input num" type="number" step="0.50" min="0.01" @bind="_retiroMonto" placeholder="Monto ($)" />
+                <input class="input" @bind="_retiroMotivo" placeholder="Motivo del movimiento *" />
+                <div style="display:flex; justify-content:flex-end; gap:8px;">
+                    <button class="btn" @onclick="() => { _mostrarRetiro = false; FocusUpc(); }">Cancelar</button>
+                    <button class="btn btn-primary" @onclick="ConfirmarRetiroAsync">Guardar Movimiento</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@if (_mostrarMerma)
+{
+    <div class="modal-backdrop">
+        <div class="modal-card">
+            <h3 style="margin:0 0 12px;">Salida de Mercancía / Merma</h3>
+            <div style="display:flex; flex-direction:column; gap:10px;">
+                <input class="input mono" @bind="_mermaCodigo" placeholder="Código SKU / Barras (ej. FLC-000001)" />
+                <input class="input num" type="number" step="0.5" min="0.001" @bind="_mermaCantidad" />
+                <select class="input" @bind="_mermaTipo">
+                    <option value="Averia">Avería / Daño</option>
+                    <option value="ConsumoInterno">Consumo Interno</option>
+                    <option value="Vencimiento">Vencimiento</option>
+                    <option value="RoboExtravio">Extravío</option>
+                </select>
+                <input class="input" @bind="_mermaMotivo" placeholder="Motivo de salida *" />
+                <div style="display:flex; justify-content:flex-end; gap:8px;">
+                    <button class="btn" @onclick="() => { _mostrarMerma = false; FocusUpc(); }">Cancelar</button>
+                    <button class="btn btn-danger" @onclick="ConfirmarMermaAsync">Registrar Salida / Merma</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@if (_mostrarCorteX && _cajaActiva?.Corte is not null)
+{
+    var c = _cajaActiva.Corte;
+    <div class="modal-backdrop">
+        <div class="modal-card">
+            <h3 style="margin:0 0 10px;">Corte X — Resumen Parcial (Turno #@c.IdCorte)</h3>
+            <div class="ticket-preview-paper">
+                <div style="display:flex; justify-content:space-between;"><span>Fondo Inicial:</span><span>$@c.MontoInicial.ToString("0.00")</span></div>
+                <div style="display:flex; justify-content:space-between;"><span>Ventas Efectivo (@c.CantidadVentas):</span><span>$@c.TotalVentasEfectivo.ToString("0.00")</span></div>
+                <div style="display:flex; justify-content:space-between;"><span>Ventas Tarjeta:</span><span>$@c.TotalVentasTarjeta.ToString("0.00")</span></div>
+                <div style="display:flex; justify-content:space-between;"><span>Ventas Transferencia:</span><span>$@c.TotalVentasTransferencia.ToString("0.00")</span></div>
+                <div style="display:flex; justify-content:space-between;"><span>Ingresos Manuales:</span><span>+$@c.IngresosManuales.ToString("0.00")</span></div>
+                <div style="display:flex; justify-content:space-between;"><span>Retiros / Gastos:</span><span>-$@c.EgresosManuales.ToString("0.00")</span></div>
+                <hr style="border:none; border-top:1px dashed #78716C; margin:6px 0;" />
+                <div style="display:flex; justify-content:space-between; font-size:15px; font-weight:800;">
+                    <span>EFECTIVO EN GAVETA:</span><span>$@c.EfectivoEsperado.ToString("0.00")</span>
+                </div>
+            </div>
+            <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:12px;">
+                <button class="btn btn-primary" @onclick="() => { _mostrarCorteX = false; FocusUpc(); }">Cerrar [Esc]</button>
+            </div>
+        </div>
+    </div>
+}
+
+<!-- MODAL OBLIGATORIO DE APERTURA DE TURNO (PRIMERA VENTA DEL DÍA) -->
+@if (_mostrarAperturaTurno)
+{
+    <div class="modal-backdrop">
+        <div class="modal-card">
+            <h3 style="margin:0 0 6px; color:var(--danger-text);">Apertura de Turno Requerida</h3>
+            <p style="margin:0 0 12px; font-size:13px; color:var(--text-muted);">
+                No hay un turno de caja abierto. Para realizar la primera venta del día debes abrir caja con tu fondo inicial (estándar <b>$50.00</b>).
+            </p>
+            <div style="display:flex; flex-direction:column; gap:10px;">
+                <div>
+                    <label style="font-size:12px; font-weight:700;">Fondo Inicial en Efectivo ($)</label>
+                    <input id="apertura-fondo-input" class="input num" style="font-size:20px; font-weight:800;" type="number" step="1" min="0" @bind="_fondoInicialApertura" @onkeydown="OnAperturaKeyDown" />
+                </div>
+                <div style="display:flex; justify-content:flex-end; gap:8px;">
+                    <button class="btn" @onclick="() => { _mostrarAperturaTurno = false; _continuarCobroTrasApertura = false; FocusUpc(); }">Cancelar [Esc]</button>
+                    <button class="btn btn-primary" @onclick="ConfirmarAperturaTurnoAsync">Abrir Turno [Enter]</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+<!-- MODAL CORTE Z (CIERRE DEFINITIVO DEL DÍA DIRECTO EN POS) -->
+@if (_mostrarCorteZ && _cajaActiva?.Corte is not null)
+{
+    var cz = _cajaActiva.Corte;
+    <div class="modal-backdrop">
+        <div class="modal-card">
+            <h3 style="margin:0 0 8px; color:var(--danger-text);">Corte Z — Cierre Definitivo (Turno #@cz.IdCorte)</h3>
+            <div class="ticket-preview-paper" style="margin-bottom:10px;">
+                <div style="display:flex; justify-content:space-between;"><span>Fondo Inicial:</span><span>$@cz.MontoInicial.ToString("0.00")</span></div>
+                <div style="display:flex; justify-content:space-between;"><span>Ventas Efectivo:</span><span>$@cz.TotalVentasEfectivo.ToString("0.00")</span></div>
+                <div style="display:flex; justify-content:space-between;"><span>Ingresos / Retiros:</span><span>+$@cz.IngresosManuales.ToString("0.00") / -$@cz.EgresosManuales.ToString("0.00")</span></div>
+                <div style="display:flex; justify-content:space-between; font-weight:800; margin-top:4px;">
+                    <span>EFECTIVO ESPERADO:</span><span>$@cz.EfectivoEsperado.ToString("0.00")</span>
+                </div>
+            </div>
+            <label style="font-size:12px; font-weight:700;">Efectivo Físico Contado en Gaveta ($)</label>
+            <input class="input num" style="font-size:18px; font-weight:800; margin:6px 0;" type="number" step="0.01" @bind="_montoFisicoZ" />
+            <div style="margin-bottom:12px; font-weight:700;">
+                Diferencia:
+                <span class="num" style="color:@((_montoFisicoZ - cz.EfectivoEsperado) == 0 ? "var(--primary)" : "var(--danger-text)")">
+                    $@((_montoFisicoZ - cz.EfectivoEsperado).ToString("+0.00;-0.00;0.00"))
+                </span>
+            </div>
+            <div style="display:flex; justify-content:flex-end; gap:8px;">
+                <button class="btn" @onclick="() => { _mostrarCorteZ = false; FocusUpc(); }">Cancelar [Esc]</button>
+                <button class="btn btn-danger" @onclick="ConfirmarCorteZAsync">Confirmar Cierre Corte Z</button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private sealed record DocTypeOption(string Tecla, string Codigo, string Etiqueta, string TituloImpresion);
+
+    private readonly List<DocTypeOption> _tiposDocumento =
+    [
+        new("F1", "Ticket",      "Ticket",        "TICKET / VENTA SIMPLE"),
+        new("F2", "Factura",     "CF",            "FACTURA CONSUMIDOR FINAL"),
+        new("F3", "CCF",         "CCF",           "COMPROBANTE CRÉDITO FISCAL"),
+        new("F4", "NotaCredito", "N. Crédito",    "NOTA DE CRÉDITO (DEVOLUCIÓN)"),
+        new("F5", "NotaDebito",  "N. Débito",     "NOTA DE DÉBITO"),
+        new("F6", "Remision",    "Remisión",      "NOTA DE REMISIÓN"),
+        new("F7", "Cotizacion",  "Cotización",    "COTIZACIÓN DE MATERIALES"),
+        new("F8", "Anticipo",    "Anticipo",      "COMPROBANTE DE ANTICIPO")
+    ];
+
+    private DocTypeOption _tipoDocActivo = null!;
+    private DotNetObjectReference<Pos>? _dotNetRef;
+    private CajaActivaResponseDto? _cajaActiva;
+
+    private string _upcInput = "";
+    private ProductoDto? _productoEnCaptura;
+    private decimal _cantidadEnCaptura = 1m;
+    private bool _capturaModoCaja;
+    private List<CartLineItem> _carrito = new();
+    private decimal _descuentoGlobal;
+    private string _alerta = "";
+    private bool _alertaOk;
+
+    private decimal _precioCaptura => _productoEnCaptura is null
+        ? 0m
+        : (_capturaModoCaja ? _productoEnCaptura.PrecioCajaEfectivo : _productoEnCaptura.PrecioDetalle);
+    private decimal _subtotalCaptura => _productoEnCaptura is null
+        ? 0m
+        : FinancialRoundingHelper.Round2(Math.Max(0m, _cantidadEnCaptura) * _precioCaptura);
+
+    // Buscador Modal (Espacio)
+    private bool _mostrarBuscador;
+    private string _terminoBuscador = "";
+    private List<ProductoDto> _resultadosBuscador = new();
+    private int _indiceBuscador;
+
+    // Cobro (F10) y Previsualización (Enter -> Gaveta + Imprimir)
+    private bool _mostrarCobro;
+    private string _metodoPago = "Efectivo";
+    private string _clienteLibre = "Consumidor Final";
+    private int _idClienteSeleccionado = 1;
+    private List<ClienteDto> _clientes = new();
+    private decimal _montoRecibido;
+    private bool _procesando;
+
+    private bool _mostrarPreview;
+    private VentaCreadaDto? _ventaPreview;
+    private List<CartLineItem> _lineasPreview = new();
+    private string _tituloDocPreview = "TICKET / VENTA SIMPLE";
+
+    // Último documento para Reimpresión (Ctrl+P)
+    private VentaCreadaDto? _ultimoDoc;
+    private List<CartLineItem> _ultimasLineas = new();
+    private string _ultimoTitulo = "TICKET / VENTA SIMPLE";
+
+    // Modales laterales
+    private bool _mostrarRetiro;
+    private string _retiroTipo = "Retiro";
+    private decimal _retiroMonto;
+    private string _retiroMotivo = "";
+
+    private bool _mostrarMerma;
+    private string _mermaCodigo = "";
+    private decimal _mermaCantidad = 1m;
+    private string _mermaTipo = "Averia";
+    private string _mermaMotivo = "";
+
+    private bool _mostrarCorteX;
+    private bool _mostrarCorteZ;
+    private decimal _montoFisicoZ;
+    private bool _mostrarAperturaTurno;
+    private bool _continuarCobroTrasApertura;
+    private decimal _fondoInicialApertura = 50.00m;
+
+    private decimal _totalBruto => _carrito.Sum(x => x.Subtotal);
+    private decimal _totalFinal => Math.Max(0m, FinancialRoundingHelper.Round2(_totalBruto - _descuentoGlobal));
+    private decimal _subtotalNeto => FinancialRoundingHelper.DesglosarIva13(_totalFinal).SubtotalNeto;
+    private decimal _iva => FinancialRoundingHelper.DesglosarIva13(_totalFinal).Iva;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _tipoDocActivo = _tiposDocumento[0];
+        if (!Api.IsAuthenticated) { Nav.NavigateTo("/login"); return; }
+        _cajaActiva = await Api.ObtenerCajaActivaAsync();
+        _clientes = await Api.ObtenerClientesAsync();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            _dotNetRef = DotNetObjectReference.Create(this);
+            await JS.InvokeVoidAsync("posShortcuts.register", _dotNetRef);
+            await JS.InvokeVoidAsync("posShortcuts.focusById", "pos-upc-input");
+        }
+    }
+
+    private void FocusUpc() => _ = JS.InvokeVoidAsync("posShortcuts.focusById", "pos-upc-input");
+    private void FocusQty() => _ = JS.InvokeVoidAsync("posShortcuts.focusById", "pos-qty-input");
+
+    private void SeleccionarDocumento(DocTypeOption doc)
+    {
+        _tipoDocActivo = doc;
+        _alerta = "";
+        FocusUpc();
+    }
+
+    [JSInvokable]
+    public async Task OnShortcutKey(string key)
+    {
+        // F1 - F8 seleccionan tipo de documento
+        var docMatch = _tiposDocumento.FirstOrDefault(d => d.Tecla == key);
+        if (docMatch is not null)
+        {
+            SeleccionarDocumento(docMatch);
+            StateHasChanged();
+            return;
+        }
+
+        switch (key)
+        {
+            case "Space":
+                if (!_mostrarCobro && !_mostrarPreview && !_mostrarRetiro && !_mostrarMerma)
+                {
+                    await AbrirBuscadorModalAsync(string.Empty);
+                }
+                break;
+            case "F9":
+                LimpiarVenta();
+                break;
+            case "F10":
+                if (_carrito.Count > 0 && !_mostrarPreview) await IniciarCobroF10();
+                break;
+            case "F11":
+                await AbrirCorteXAsync();
+                break;
+            case "F12":
+                await AbrirCorteZAsync();
+                break;
+            case "Ctrl+R":
+                AbrirModalRetiro();
+                break;
+            case "Ctrl+D":
+                ActivarDevolucion();
+                break;
+            case "Ctrl+P":
+                ReimprimirUltimo();
+                break;
+            case "Ctrl+G":
+                EjecutarAbrirGaveta();
+                break;
+            case "Ctrl+M":
+                AbrirModalMerma();
+                break;
+            case "Ctrl+Q":
+                CerrarSesion();
+                break;
+            case "Escape":
+                _mostrarBuscador = false;
+                _mostrarCobro = false;
+                _mostrarPreview = false;
+                _mostrarRetiro = false;
+                _mostrarMerma = false;
+                _mostrarCorteX = false;
+                _mostrarCorteZ = false;
+                _mostrarAperturaTurno = false;
+                _continuarCobroTrasApertura = false;
+                _productoEnCaptura = null;
+                _upcInput = "";
+                FocusUpc();
+                break;
+        }
+        StateHasChanged();
+    }
+
+    // === CAPTURA DIRECTA EN COLUMNA UPC ===
+    private async Task OnUpcKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key != "Enter") return;
+        var code = _upcInput.Trim();
+        if (string.IsNullOrEmpty(code))
+        {
+            await AbrirBuscadorModalAsync(string.Empty);
+            return;
+        }
+
+        var prod = await Api.BuscarPorCodigoAsync(code);
+        if (prod is not null)
+        {
+            CargarEnFilaCaptura(prod);
+        }
+        else
+        {
+            // Si no existe código exacto, abre buscador scrolleable prefiltrado
+            await AbrirBuscadorModalAsync(code);
+        }
+    }
+
+    private void CargarEnFilaCaptura(ProductoDto prod)
+    {
+        _productoEnCaptura = prod;
+        _upcInput = prod.CodigoBarras ?? prod.SkuInterno;
+        _cantidadEnCaptura = 1m;
+        _capturaModoCaja = false;
+        _alerta = "";
+        StateHasChanged();
+        FocusQty();
+    }
+
+    private void OnCapturaCantidadKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter")
+        {
+            ConfirmarCapturaAlCarrito();
+        }
+    }
+
+    private void OnLineaCantidadKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter")
+        {
+            FocusUpc();
+        }
+    }
+
+    private void ConfirmarCapturaAlCarrito()
+    {
+        if (_productoEnCaptura is null) { FocusUpc(); return; }
+        var cant = _cantidadEnCaptura > 0 ? _cantidadEnCaptura : 1m;
+
+        var existente = _carrito.FirstOrDefault(x =>
+            x.Producto.IdProducto == _productoEnCaptura.IdProducto &&
+            x.EsModoCaja == _capturaModoCaja);
+
+        if (existente is not null)
+        {
+            existente.Cantidad = FinancialRoundingHelper.Round3(existente.Cantidad + cant);
+        }
+        else
+        {
+            _carrito.Add(new CartLineItem
+            {
+                Producto = _productoEnCaptura,
+                Cantidad = FinancialRoundingHelper.Round3(cant),
+                EsModoCaja = _capturaModoCaja
+            });
+        }
+
+        _productoEnCaptura = null;
+        _upcInput = "";
+        _cantidadEnCaptura = 1m;
+        _capturaModoCaja = false;
+        _alerta = "";
+        StateHasChanged();
+        FocusUpc();
+    }
+
+    // === MODAL BUSCADOR SCROLLEABLE (BARRA ESPACIADORA) ===
+    private async Task AbrirBuscadorModalAsync(string terminoInicial)
+    {
+        _terminoBuscador = terminoInicial;
+        _indiceBuscador = 0;
+        _mostrarBuscador = true;
+        _resultadosBuscador = await Api.BuscarProductosAsync(_terminoBuscador);
+        StateHasChanged();
+        await JS.InvokeVoidAsync("posShortcuts.focusById", "modal-search-input");
+    }
+
+    private async Task OnTerminoBuscadorInput(ChangeEventArgs e)
+    {
+        _terminoBuscador = e.Value?.ToString() ?? "";
+        _indiceBuscador = 0;
+        _resultadosBuscador = await Api.BuscarProductosAsync(_terminoBuscador);
+    }
+
+    private void OnBuscadorKeyDown(KeyboardEventArgs e)
+    {
+        if (_resultadosBuscador.Count == 0) return;
+
+        if (e.Key == "ArrowDown")
+        {
+            _indiceBuscador = Math.Min(_resultadosBuscador.Count - 1, _indiceBuscador + 1);
+        }
+        else if (e.Key == "ArrowUp")
+        {
+            _indiceBuscador = Math.Max(0, _indiceBuscador - 1);
+        }
+        else if (e.Key == "Enter")
+        {
+            SeleccionarDesdeBuscador(_resultadosBuscador[_indiceBuscador]);
+        }
+    }
+
+    private void SeleccionarDesdeBuscador(ProductoDto prod)
+    {
+        _mostrarBuscador = false;
+        CargarEnFilaCaptura(prod);
+    }
+
+    private void CerrarBuscador()
+    {
+        _mostrarBuscador = false;
+        FocusUpc();
+    }
+
+    // === FLUJO F10 COBRO -> OBLIGAR APERTURA SI NO HAY TURNO -> PREVISUALIZACIÓN -> ENTER (GAVETA + IMPRESIÓN) ===
+    private async Task IniciarCobroF10()
+    {
+        if (_tipoDocActivo.Codigo != "Cotizacion")
+        {
+            _cajaActiva = await Api.ObtenerCajaActivaAsync();
+            if (_cajaActiva?.Activa != true && Api.IsOnline)
+            {
+                _alertaOk = false;
+                _alerta = "Cobro rechazado: debes abrir un turno de caja antes de la primera venta del día.";
+                AbrirModalAperturaTurno(continuarAlCobro: true);
+                return;
+            }
+        }
+
+        _montoRecibido = _tipoDocActivo.Codigo == "Anticipo"
+            ? FinancialRoundingHelper.Round2(_totalFinal * 0.50m)
+            : _totalFinal;
+        _mostrarCobro = true;
+        StateHasChanged();
+        await JS.InvokeVoidAsync("posShortcuts.focusById", "cobro-recibido-input");
+    }
+
+    private void AbrirModalAperturaTurno(bool continuarAlCobro)
+    {
+        _continuarCobroTrasApertura = continuarAlCobro;
+        _fondoInicialApertura = 50.00m;
+        _mostrarAperturaTurno = true;
+        StateHasChanged();
+        _ = JS.InvokeVoidAsync("posShortcuts.focusById", "apertura-fondo-input");
+    }
+
+    private async Task OnAperturaKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter") await ConfirmarAperturaTurnoAsync();
+    }
+
+    private async Task ConfirmarAperturaTurnoAsync()
+    {
+        var (ok, msg) = await Api.AbrirCajaAsync(_fondoInicialApertura);
+        _alertaOk = ok;
+        _alerta = msg;
+        if (!ok) return;
+
+        _mostrarAperturaTurno = false;
+        _cajaActiva = await Api.ObtenerCajaActivaAsync();
+
+        if (_continuarCobroTrasApertura && _carrito.Count > 0)
+        {
+            _continuarCobroTrasApertura = false;
+            _montoRecibido = _tipoDocActivo.Codigo == "Anticipo"
+                ? FinancialRoundingHelper.Round2(_totalFinal * 0.50m)
+                : _totalFinal;
+            _mostrarCobro = true;
+            StateHasChanged();
+            await JS.InvokeVoidAsync("posShortcuts.focusById", "cobro-recibido-input");
+        }
+        else
+        {
+            FocusUpc();
+        }
+    }
+
+    private async Task AbrirCorteZAsync()
+    {
+        _cajaActiva = await Api.ObtenerCajaActivaAsync();
+        if (_cajaActiva?.Activa != true || _cajaActiva.Corte is null)
+        {
+            _alertaOk = false;
+            _alerta = "No hay un turno abierto para cerrar Corte Z.";
+            return;
+        }
+        _montoFisicoZ = _cajaActiva.Corte.EfectivoEsperado;
+        _mostrarCorteZ = true;
+    }
+
+    private async Task ConfirmarCorteZAsync()
+    {
+        var (ok, msg) = await Api.CerrarCajaZAsync(_montoFisicoZ);
+        _alertaOk = ok;
+        _alerta = msg;
+        if (ok)
+        {
+            _mostrarCorteZ = false;
+            _cajaActiva = await Api.ObtenerCajaActivaAsync();
+            FocusUpc();
+        }
+    }
+
+    private async Task OnCobroKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter" && !_procesando)
+        {
+            await ProcesarYAbrirPrevisualizacionAsync();
+        }
+    }
+
+    private async Task ProcesarYAbrirPrevisualizacionAsync()
+    {
+        _procesando = true;
+        var snapshotLineas = _carrito.ToList();
+
+        if (_tipoDocActivo.Codigo == "Cotizacion")
+        {
+            var reqCot = new CrearCotizacionRequestDto
+            {
+                ClienteNombreLibre = _clienteLibre,
+                DescuentoGlobal = _descuentoGlobal,
+                DiasVigencia = 7,
+                Items = snapshotLineas.Select(c => new DetalleVentaRequestDto
+                {
+                    IdProducto = c.Producto.IdProducto,
+                    Presentacion = c.Presentacion,
+                    CantidadVendida = c.Cantidad,
+                    Descuento = c.Descuento
+                }).ToList()
+            };
+            var (okCot, msgCot) = await Api.CrearCotizacionAsync(reqCot);
+            _procesando = false;
+            _mostrarCobro = false;
+            if (!okCot) { _alertaOk = false; _alerta = msgCot; return; }
+
+            var (sub, iva) = FinancialRoundingHelper.DesglosarIva13(_totalFinal);
+            _ventaPreview = new VentaCreadaDto
+            {
+                NumComprobante = msgCot.Replace("Cotización ", "").Replace(" creada con éxito.", ""),
+                Subtotal = sub,
+                Impuesto = iva,
+                Total = _totalFinal,
+                MontoPagado = 0,
+                Cambio = 0
+            };
+        }
+        else
+        {
+            var req = new CrearVentaRequestDto
+            {
+                TipoComprobante = _tipoDocActivo.Codigo,
+                MetodoPago = _metodoPago,
+                IdCliente = _idClienteSeleccionado > 0 ? _idClienteSeleccionado : 1,
+                DescuentoGlobal = _descuentoGlobal,
+                MontoPagado = _montoRecibido,
+                Items = snapshotLineas.Select(c => new DetalleVentaRequestDto
+                {
+                    IdProducto = c.Producto.IdProducto,
+                    Presentacion = c.Presentacion,
+                    CantidadVendida = c.Cantidad,
+                    Descuento = c.Descuento
+                }).ToList()
+            };
+
+            var (ok, venta, err) = await Api.RegistrarVentaConRespaldoOfflineAsync(req, _totalFinal);
+            _procesando = false;
+            _mostrarCobro = false;
+            if (!ok || venta is null)
+            {
+                _alertaOk = false;
+                _alerta = $"Error: {err}";
+                return;
+            }
+            _ventaPreview = venta;
+        }
+
+        _lineasPreview = snapshotLineas;
+        _tituloDocPreview = _tipoDocActivo.TituloImpresion;
+
+        _ultimoDoc = _ventaPreview;
+        _ultimasLineas = snapshotLineas;
+        _ultimoTitulo = _tituloDocPreview;
+
+        _mostrarPreview = true;
+        StateHasChanged();
+        await JS.InvokeVoidAsync("posShortcuts.focusById", "btn-confirmar-gaveta-imprimir");
+    }
+
+    private async Task OnPreviewKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter")
+        {
+            await AbrirGavetaEImprimirAsync();
+        }
+    }
+
+    private async Task AbrirGavetaEImprimirAsync()
+    {
+        if (_ventaPreview is null) return;
+        var notas = new List<string>();
+
+        // 1. Orden de apertura de gaveta (salvo cotización que no mueve efectivo)
+        if (_tipoDocActivo.Codigo != "Cotizacion")
+        {
+            var (okGav, msgGav) = Printer.AbrirGaveta();
+            notas.Add(okGav ? "Gaveta abierta" : msgGav);
+        }
+
+        // 2. Impresión térmica del documento
+        try
+        {
+            Printer.ImprimirTicketVenta(_ventaPreview, _lineasPreview, Api.CurrentUser?.NombreCompleto ?? "Caja", _tituloDocPreview);
+            notas.Add($"Impreso {_ventaPreview.NumComprobante}");
+        }
+        catch (Exception ex)
+        {
+            notas.Add($"Impresora no disponible ({ex.Message})");
+        }
+
+        _alertaOk = true;
+        _alerta = $"Documento {_ventaPreview.NumComprobante} finalizado · Cambio: ${_ventaPreview.Cambio:0.00} · {string.Join(" | ", notas)}";
+
+        _mostrarPreview = false;
+        _carrito.Clear();
+        _descuentoGlobal = 0;
+        _cajaActiva = await Api.ObtenerCajaActivaAsync();
+        FocusUpc();
+    }
+
+    private void CerrarPreviewSinImprimir()
+    {
+        _mostrarPreview = false;
+        _carrito.Clear();
+        _descuentoGlobal = 0;
+        FocusUpc();
+    }
+
+    // === ACCIONES DEL MENÚ LATERAL DERECHO ===
+    private void EjecutarAbrirGaveta()
+    {
+        var (ok, msg) = Printer.AbrirGaveta();
+        _alertaOk = ok;
+        _alerta = msg;
+        FocusUpc();
+    }
+
+    private void ReimprimirUltimo()
+    {
+        if (_ultimoDoc is null) { _alertaOk = false; _alerta = "Aún no hay un documento emitido en esta sesión."; return; }
+        try
+        {
+            Printer.ImprimirTicketVenta(_ultimoDoc, _ultimasLineas, Api.CurrentUser?.NombreCompleto ?? "Caja", _ultimoTitulo);
+            _alertaOk = true;
+            _alerta = $"Reimprimiendo {_ultimoDoc.NumComprobante}...";
+        }
+        catch (Exception ex)
+        {
+            _alertaOk = false;
+            _alerta = $"Error al reimprimir: {ex.Message}";
+        }
+        FocusUpc();
+    }
+
+    private void ActivarDevolucion()
+    {
+        _tipoDocActivo = _tiposDocumento.First(d => d.Codigo == "NotaCredito");
+        _alertaOk = true;
+        _alerta = "Modo Devolución (Nota de Crédito F4) activado: los artículos ingresados se reintegrarán al inventario.";
+        FocusUpc();
+    }
+
+    private void AbrirModalRetiro() { _retiroMonto = 0; _retiroMotivo = ""; _mostrarRetiro = true; }
+
+    private async Task ConfirmarRetiroAsync()
+    {
+        if (_retiroMonto <= 0 || string.IsNullOrWhiteSpace(_retiroMotivo)) return;
+        var (ok, msg) = await Api.RegistrarMovimientoCajaAsync(_retiroTipo, _retiroMonto, _retiroMotivo);
+        _alertaOk = ok;
+        _alerta = msg;
+        _mostrarRetiro = false;
+        _cajaActiva = await Api.ObtenerCajaActivaAsync();
+        FocusUpc();
+    }
+
+    private void AbrirModalMerma() { _mermaCodigo = ""; _mermaCantidad = 1m; _mermaMotivo = ""; _mostrarMerma = true; }
+
+    private async Task ConfirmarMermaAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_mermaCodigo) || string.IsNullOrWhiteSpace(_mermaMotivo)) return;
+        var prod = await Api.BuscarPorCodigoAsync(_mermaCodigo);
+        if (prod is null) { _alertaOk = false; _alerta = "Código de producto no encontrado para merma."; return; }
+        var (ok, msg) = await Api.RegistrarMermaAsync(prod.IdProducto, _mermaCantidad, _mermaTipo, _mermaMotivo);
+        _alertaOk = ok;
+        _alerta = msg;
+        _mostrarMerma = false;
+        FocusUpc();
+    }
+
+    private async Task AbrirCorteXAsync()
+    {
+        _cajaActiva = await Api.ObtenerCajaActivaAsync();
+        if (_cajaActiva?.Activa != true)
+        {
+            _alertaOk = false;
+            _alerta = "No hay un turno abierto. Abre un turno de caja primero.";
+            AbrirModalAperturaTurno(continuarAlCobro: false);
+            return;
+        }
+        _mostrarCorteX = true;
+    }
+
+    private void LimpiarVenta()
+    {
+        _productoEnCaptura = null;
+        _carrito.Clear();
+        _descuentoGlobal = 0;
+        _upcInput = "";
+        _alerta = "";
+        FocusUpc();
+    }
+
+    private void CerrarSesion()
+    {
+        Api.Logout();
+        Nav.NavigateTo("/login");
+    }
+
+    public void Dispose()
+    {
+        _ = JS.InvokeVoidAsync("posShortcuts.unregister");
+        _dotNetRef?.Dispose();
+    }
+}

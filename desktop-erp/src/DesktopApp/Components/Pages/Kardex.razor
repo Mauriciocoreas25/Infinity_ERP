@@ -1,0 +1,179 @@
+@page "/kardex"
+@inject ApiClientService Api
+@inject NavigationManager Nav
+
+<div class="sap-page-header">
+    <div>
+        <h2 style="margin:0;">Kardex de Inventario</h2>
+        <span style="font-size:12.5px; color:var(--text-muted);">Trazabilidad completa de entradas, salidas, compras, mermas y ajustes de un artículo</span>
+    </div>
+    <button class="btn" @onclick="ConsultarKardexAsync"><i class="bi bi-arrow-clockwise"></i> Actualizar</button>
+</div>
+
+<!-- Selector de Artículo y Filtros -->
+<div class="filter-bar">
+    <div style="flex:1; min-width:260px;">
+        <label style="font-size:11px; font-weight:700; color:var(--text-muted); display:block; margin-bottom:3px;">SELECCIONAR ARTÍCULO *</label>
+        <div style="display:flex; gap:6px;">
+            <input class="input" style="width:175px; padding:5px 8px; font-size:12px;" placeholder="Filtrar artículo..." @bind="_buscarProd" @bind:event="oninput" />
+            <select class="input" style="flex:1; padding:5px 8px; font-size:12.5px; font-weight:600;" @bind="_idProductoSeleccionado" @bind:after="ConsultarKardexAsync">
+                <option value="0">-- Selecciona un producto para ver su trazabilidad --</option>
+                @foreach (var p in ProductosFiltrados)
+                {
+                    <option value="@p.IdProducto">@p.SkuInterno — @p.Nombre (Stock: @p.StockActual.ToString("0.###") @p.UnidadBaseAbrev)</option>
+                }
+            </select>
+        </div>
+    </div>
+
+    <div>
+        <label style="font-size:11px; font-weight:700; color:var(--text-muted); display:block; margin-bottom:3px;">DESDE</label>
+        <input class="input mono" style="width:135px; padding:5px 8px; font-size:12px;" type="date" @bind="_desde" />
+    </div>
+    <div>
+        <label style="font-size:11px; font-weight:700; color:var(--text-muted); display:block; margin-bottom:3px;">HASTA</label>
+        <input class="input mono" style="width:135px; padding:5px 8px; font-size:12px;" type="date" @bind="_hasta" />
+    </div>
+    <div>
+        <label style="font-size:11px; font-weight:700; color:var(--text-muted); display:block; margin-bottom:3px;">MOVIMIENTO</label>
+        <select class="input" style="width:155px; padding:5px 8px; font-size:12px;" @bind="_tipoMov">
+            <option value="">Todos los movimientos</option>
+            <option value="COMPRA">Compra</option>
+            <option value="VENTA_POS">Venta en Caja</option>
+            <option value="VENTA_WEB">Venta Web</option>
+            <option value="ANULACION_VENTA">Anulación / Devolución</option>
+            <option value="MERMA">Merma / Avería</option>
+            <option value="AJUSTE_CONTEO">Ajuste por Conteo</option>
+            <option value="AJUSTE_MANUAL">Ajuste Manual</option>
+            <option value="RESERVA_WEB">Reserva Web</option>
+            <option value="LIBERACION_WEB">Liberación Web</option>
+        </select>
+    </div>
+    <div style="align-self:flex-end;">
+        <button class="btn btn-primary" style="padding:6px 12px; font-size:12px;" @onclick="ConsultarKardexAsync"><i class="bi bi-funnel-fill"></i> Filtrar</button>
+    </div>
+</div>
+
+@if (ProductoActual is null)
+{
+    <div class="card" style="text-align:center; padding:42px 20px;">
+        <i class="bi bi-arrow-left-right" style="font-size:32px; color:var(--primary);"></i>
+        <h3 style="margin:10px 0 4px;">Selecciona un artículo en la barra superior</h3>
+        <p style="margin:0; font-size:13px; color:var(--text-muted);">
+            El Kardex muestra la historia completa de entradas, salidas y saldos acumulados del producto elegido.
+        </p>
+    </div>
+}
+else
+{
+    <!-- Ficha Resumen del Artículo Seleccionado -->
+    <div class="kpi-grid" style="margin-bottom:14px;">
+        <div class="sap-tile tile-neutral">
+            <div class="kpi-label">Artículo Seleccionado</div>
+            <div style="font-weight:800; font-size:15px; color:var(--text-main); margin-top:4px;">@ProductoActual.Nombre</div>
+            <div class="kpi-sub mono">@ProductoActual.SkuInterno · @ProductoActual.CategoriaNombre</div>
+        </div>
+        <div class="sap-tile tile-positive">
+            <div class="kpi-label">Existencia Actual</div>
+            <div class="kpi-value num">@ProductoActual.StockActual.ToString("0.###") <span style="font-size:14px; color:var(--text-muted);">@ProductoActual.UnidadBaseAbrev</span></div>
+            <div class="kpi-sub">Disponible: @ProductoActual.StockDisponible.ToString("0.###") · Reservado Web: @ProductoActual.StockReservadoWeb.ToString("0.###")</div>
+        </div>
+        <div class="sap-tile tile-positive">
+            <div class="kpi-label">Total Entradas (Período)</div>
+            <div class="kpi-value num" style="color:var(--primary);">+@_movimientos.Where(m => m.CantidadMovimiento > 0).Sum(m => m.CantidadMovimiento).ToString("0.###")</div>
+            <div class="kpi-sub">@_movimientos.Count(m => m.CantidadMovimiento > 0) registro(s) de ingreso</div>
+        </div>
+        <div class="sap-tile tile-negative">
+            <div class="kpi-label">Total Salidas (Período)</div>
+            <div class="kpi-value num" style="color:var(--danger-text);">-@Math.Abs(_movimientos.Where(m => m.CantidadMovimiento < 0).Sum(m => m.CantidadMovimiento)).ToString("0.###")</div>
+            <div class="kpi-sub">@_movimientos.Count(m => m.CantidadMovimiento < 0) registro(s) de salida</div>
+        </div>
+    </div>
+
+    <!-- Tabla Cronológica de Trazabilidad -->
+    <div class="card">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+            <h3 style="margin:0;">Movimientos de Trazabilidad (@_movimientos.Count)</h3>
+            <span class="mono" style="font-size:12px; color:var(--text-muted);">Costo unitario actual: $@ProductoActual.PrecioCompra.ToString("0.00")</span>
+        </div>
+
+        <table class="table">
+            <thead>
+                <tr>
+                    <th>Fecha y Hora</th>
+                    <th>Tipo de Movimiento</th>
+                    <th>Documento / Ref.</th>
+                    <th style="text-align:right;">Entrada (+)</th>
+                    <th style="text-align:right;">Salida (-)</th>
+                    <th style="text-align:right;">Costo Unit.</th>
+                    <th style="text-align:right;">Saldo Ant.</th>
+                    <th style="text-align:right;">Saldo Final</th>
+                    <th>Observación</th>
+                </tr>
+            </thead>
+            <tbody>
+                @if (_movimientos.Count == 0)
+                {
+                    <tr><td colspan="9" style="text-align:center; padding:26px; color:var(--text-muted);">Este artículo no registra movimientos en el filtro actual.</td></tr>
+                }
+                @foreach (var m in _movimientos)
+                {
+                    <tr>
+                        <td class="mono" style="font-size:12px;">@m.FechaHora.ToString("dd/MM/yyyy HH:mm")</td>
+                        <td><span class="badge @(m.CantidadMovimiento >= 0 ? "badge-ok" : "badge-warn")">@m.TipoMovimiento</span></td>
+                        <td class="mono">@(m.ReferenciaDocumento ?? "-")</td>
+                        <td class="num" style="text-align:right; font-weight:700; color:var(--primary);">
+                            @(m.CantidadMovimiento > 0 ? $"+{m.CantidadMovimiento:0.###}" : "-")
+                        </td>
+                        <td class="num" style="text-align:right; font-weight:700; color:var(--danger-text);">
+                            @(m.CantidadMovimiento < 0 ? $"{m.CantidadMovimiento:0.###}" : "-")
+                        </td>
+                        <td class="num" style="text-align:right;">$@m.CostoUnitario.ToString("0.00")</td>
+                        <td class="num" style="text-align:right;">@m.SaldoAnterior.ToString("0.###")</td>
+                        <td class="num" style="text-align:right; font-weight:800; color:var(--text-main);">@m.SaldoResultante.ToString("0.###")</td>
+                        <td style="font-size:12px; color:var(--text-muted);">@(m.Observacion ?? "-")</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+@code {
+    private List<ProductoDto> _productos = new();
+    private string _buscarProd = "";
+    private int _idProductoSeleccionado;
+    private DateOnly? _desde;
+    private DateOnly? _hasta;
+    private string _tipoMov = "";
+    private List<KardexItemDto> _movimientos = new();
+
+    private IEnumerable<ProductoDto> ProductosFiltrados => string.IsNullOrWhiteSpace(_buscarProd)
+        ? _productos
+        : _productos.Where(p =>
+            p.Nombre.Contains(_buscarProd, StringComparison.OrdinalIgnoreCase) ||
+            p.SkuInterno.Contains(_buscarProd, StringComparison.OrdinalIgnoreCase));
+
+    private ProductoDto? ProductoActual => _productos.FirstOrDefault(p => p.IdProducto == _idProductoSeleccionado);
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Api.IsAuthenticated) { Nav.NavigateTo("/login"); return; }
+        _productos = await Api.BuscarProductosAsync();
+        if (_productos.Count > 0)
+        {
+            _idProductoSeleccionado = _productos[0].IdProducto;
+            await ConsultarKardexAsync();
+        }
+    }
+
+    private async Task ConsultarKardexAsync()
+    {
+        if (_idProductoSeleccionado <= 0)
+        {
+            _movimientos.Clear();
+            return;
+        }
+        _movimientos = await Api.ObtenerKardexAsync(_idProductoSeleccionado, _desde, _hasta, _tipoMov);
+    }
+}

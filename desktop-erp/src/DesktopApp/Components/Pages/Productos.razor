@@ -1,0 +1,290 @@
+@page "/productos"
+@inject ApiClientService Api
+@inject ThermalPrintService Printer
+@inject NavigationManager Nav
+
+<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+    <div>
+        <h2 style="margin:0; color:var(--text-main);">Catálogo Maestro, SKU y Viñetas</h2>
+        <span style="font-size:12px; color:var(--text-muted);">Generación automática de códigos internos y etiquetas Code 39</span>
+    </div>
+    <div style="display:flex; gap:8px;">
+        <input class="input" style="width:240px;" placeholder="Filtrar por SKU o nombre..." @bind="_filtro" @bind:event="oninput" />
+        <button class="btn" @onclick="CargarAsync">Buscar</button>
+        @if (Api.CurrentUser?.Rol == "Admin")
+        {
+            <button class="btn btn-primary" @onclick="AbrirModalNuevo">+ Nuevo Producto</button>
+        }
+    </div>
+</div>
+
+@if (!string.IsNullOrWhiteSpace(_alerta))
+{
+    <div class="badge badge-info" style="width:100%; padding:10px; border-radius:8px; margin-bottom:10px;">@_alerta</div>
+}
+
+<div class="card">
+    <table class="table">
+        <thead>
+            <tr>
+                <th>SKU / Barras</th>
+                <th>Producto</th>
+                <th>Categoría</th>
+                <th style="text-align:right;">Costo</th>
+                <th style="text-align:right;">Detalle</th>
+                <th style="text-align:right;">Caja</th>
+                <th style="text-align:right;">Disponible</th>
+                <th>Acciones</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var p in _productos)
+            {
+                <tr>
+                    <td class="mono">@p.SkuInterno</td>
+                    <td>
+                        <div style="font-weight:600; color:var(--text-main);">@p.Nombre</div>
+                        @if (p.EsDestacado) { <span class="badge badge-info">Destacado Web</span> }
+                    </td>
+                    <td>@p.CategoriaNombre</td>
+                    <td class="num" style="text-align:right;">$@p.PrecioCompra.ToString("0.00")</td>
+                    <td class="num" style="text-align:right; font-weight:700;">$@p.PrecioDetalle.ToString("0.00")</td>
+                    <td class="num" style="text-align:right;">@(p.PrecioCaja.HasValue ? $"${p.PrecioCaja.Value:0.00}" : "-")</td>
+                    <td class="num" style="text-align:right;">
+                        <span class="badge @(p.EstadoStock == "NORMAL" ? "badge-ok" : (p.EstadoStock == "STOCK_BAJO" ? "badge-warn" : "badge-danger"))">
+                            @p.StockDisponible.ToString("0.###") @p.UnidadBaseAbrev
+                        </span>
+                    </td>
+                    <td style="display:flex; gap:6px;">
+                        <button class="btn" style="padding:4px 8px; font-size:12px;" @onclick="() => AbrirVineta(p)">Viñeta</button>
+                        @if (Api.CurrentUser?.Rol == "Admin")
+                        {
+                            <button class="btn" style="padding:4px 8px; font-size:12px;" @onclick="() => AbrirModalEditar(p)">Editar</button>
+                        }
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>
+
+@if (_mostrarForm)
+{
+    <div class="modal-backdrop">
+        <div class="modal-card" style="width:620px; max-height:92vh; overflow-y:auto;">
+            <h3 style="margin:0 0 12px; color:var(--text-main);">@(_editandoId.HasValue ? "Editar Producto" : "Nuevo Producto Ferretero")</h3>
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+                <div>
+                    <label style="font-size:12px; font-weight:700;">SKU / Código Interno</label>
+                    <input class="input mono" @bind="_form.SkuInterno" disabled="@_editandoId.HasValue" />
+                </div>
+                <div>
+                    <label style="font-size:12px; font-weight:700;">Categoría</label>
+                    <select class="input" @bind="_form.IdCategoria">
+                        @foreach (var c in _categorias)
+                        {
+                            <option value="@c.IdCategoria">@c.Nombre</option>
+                        }
+                    </select>
+                </div>
+                <div style="grid-column:1 / -1;">
+                    <label style="font-size:12px; font-weight:700;">Nombre Comercial *</label>
+                    <input class="input" @bind="_form.Nombre" placeholder="Ej. Clavo Corriente 3 pulgadas" />
+                </div>
+                <div>
+                    <label style="font-size:12px; font-weight:700;">Unidad Base (Detalle)</label>
+                    <select class="input" @bind="_form.IdUnidadBase">
+                        @foreach (var u in _unidades)
+                        {
+                            <option value="@u.IdUnidad">@u.Nombre (@u.Abreviatura)</option>
+                        }
+                    </select>
+                </div>
+                <div>
+                    <label style="font-size:12px; font-weight:700;">Marca</label>
+                    <select class="input" @bind="_form.IdMarca">
+                        <option value="">-- Genérica --</option>
+                        @foreach (var m in _marcas)
+                        {
+                            <option value="@m.IdMarca">@m.Nombre</option>
+                        }
+                    </select>
+                </div>
+                <div>
+                    <label style="font-size:12px; font-weight:700;">Costo Unitario ($)</label>
+                    <input class="input num" type="number" step="0.01" @bind="_form.PrecioCompra" />
+                </div>
+                <div>
+                    <label style="font-size:12px; font-weight:700;">Precio Detalle ($)</label>
+                    <input class="input num" type="number" step="0.01" @bind="_form.PrecioDetalle" />
+                </div>
+                <div>
+                    <label style="font-size:12px; font-weight:700;">Unidades por Caja (Opcional)</label>
+                    <input class="input num" type="number" step="1" @bind="_form.CantidadPorEmpaque" />
+                </div>
+                <div>
+                    <label style="font-size:12px; font-weight:700;">Precio Caja Cerrada ($)</label>
+                    <input class="input num" type="number" step="0.01" @bind="_form.PrecioCaja" />
+                </div>
+                @if (!_editandoId.HasValue)
+                {
+                    <div>
+                        <label style="font-size:12px; font-weight:700;">Stock Inicial (en unidad base)</label>
+                        <input class="input num" type="number" step="0.5" @bind="_form.StockActual" />
+                    </div>
+                }
+                <div>
+                    <label style="font-size:12px; font-weight:700;">Stock Mínimo Alerta (Default 3)</label>
+                    <input class="input num" type="number" step="1" @bind="_form.StockMinimo" />
+                </div>
+                <div style="grid-column:1 / -1; display:flex; gap:18px; padding-top:4px;">
+                    <label><input type="checkbox" @bind="_form.EsGranel" /> Venta a granel (decimales)</label>
+                    <label><input type="checkbox" @bind="_form.EsDestacado" /> Destacado en Web</label>
+                    <label><input type="checkbox" @bind="_form.VisibleWeb" /> Visible en E-Commerce</label>
+                </div>
+            </div>
+            <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:16px;">
+                <button class="btn" @onclick="() => _mostrarForm = false">Cancelar</button>
+                <button class="btn btn-primary" @onclick="GuardarProductoAsync">Guardar Producto</button>
+            </div>
+        </div>
+    </div>
+}
+
+@if (_productoVineta is not null)
+{
+    <div class="modal-backdrop">
+        <div class="modal-card">
+            <h3 style="margin:0 0 12px; color:var(--text-main);">Viñeta de Góndola — Code 39</h3>
+            <div style="background:#FAF9F5; border:2px dashed var(--border-strong); border-radius:10px; padding:14px; text-align:center; margin-bottom:14px;">
+                <div style="font-size:11px; font-weight:800; letter-spacing:.06em;">FERRETERÍA LA CARMENZA</div>
+                <div style="font-weight:700; color:var(--text-main); margin:4px 0;">@_productoVineta.Nombre</div>
+                <div class="num" style="font-size:28px; font-weight:800; color:var(--primary);">
+                    $@_productoVineta.PrecioDetalle.ToString("0.00") <span style="font-size:13px; color:var(--text-muted);">/ @_productoVineta.UnidadBaseAbrev</span>
+                </div>
+                @if (_productoVineta.SoportaModoCaja)
+                {
+                    <div class="num" style="font-size:12px; font-weight:700;">Caja (@_productoVineta.CantidadPorEmpaque?.ToString("0.##")): $@_productoVineta.PrecioCajaEfectivo.ToString("0.00")</div>
+                }
+                <div class="mono" style="margin-top:8px; font-size:15px; letter-spacing:3px; font-weight:800;">
+                    *@(_productoVineta.CodigoBarras ?? _productoVineta.SkuInterno)*
+                </div>
+            </div>
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:10px;">
+                <div>
+                    <label style="font-size:12px; font-weight:700;">Copias</label>
+                    <input class="input num" style="width:80px;" type="number" min="1" max="50" @bind="_copiasVineta" />
+                </div>
+                <div style="display:flex; gap:8px;">
+                    <button class="btn" @onclick="() => _productoVineta = null">Cerrar</button>
+                    <button class="btn btn-primary" @onclick="ImprimirVinetaActual">Imprimir Viñeta</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private string _filtro = "";
+    private string _alerta = "";
+    private List<ProductoDto> _productos = new();
+    private List<CategoriaDto> _categorias = new();
+    private List<MarcaDto> _marcas = new();
+    private List<UnidadMedidaDto> _unidades = new();
+
+    private bool _mostrarForm;
+    private int? _editandoId;
+    private ProductoCreateDto _form = new();
+
+    private ProductoDto? _productoVineta;
+    private int _copiasVineta = 1;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Api.IsAuthenticated) { Nav.NavigateTo("/login"); return; }
+        _categorias = await Api.ObtenerCategoriasAsync();
+        _marcas = await Api.ObtenerMarcasAsync();
+        _unidades = await Api.ObtenerUnidadesAsync();
+        await CargarAsync();
+    }
+
+    private async Task CargarAsync() => _productos = await Api.BuscarProductosAsync(_filtro);
+
+    private async Task AbrirModalNuevo()
+    {
+        _editandoId = null;
+        var sku = await Api.GenerarSkuSugeridoAsync();
+        _form = new ProductoCreateDto
+        {
+            SkuInterno = sku,
+            CodigoBarras = sku,
+            IdCategoria = _categorias.FirstOrDefault()?.IdCategoria ?? 1,
+            IdUnidadBase = _unidades.FirstOrDefault()?.IdUnidad ?? 1,
+            StockMinimo = 3m,
+            VisibleWeb = true
+        };
+        _mostrarForm = true;
+    }
+
+    private void AbrirModalEditar(ProductoDto p)
+    {
+        _editandoId = p.IdProducto;
+        _form = new ProductoCreateDto
+        {
+            SkuInterno = p.SkuInterno,
+            CodigoBarras = p.CodigoBarras,
+            Nombre = p.Nombre,
+            IdCategoria = _categorias.FirstOrDefault(c => c.Nombre == p.CategoriaNombre)?.IdCategoria ?? 1,
+            IdMarca = _marcas.FirstOrDefault(m => m.Nombre == p.MarcaNombre)?.IdMarca,
+            IdUnidadBase = _unidades.FirstOrDefault(u => u.Nombre == p.UnidadBaseNombre)?.IdUnidad ?? 1,
+            EsGranel = p.EsGranel,
+            CantidadPorEmpaque = p.CantidadPorEmpaque,
+            PrecioCompra = p.PrecioCompra,
+            PrecioDetalle = p.PrecioDetalle,
+            PrecioCaja = p.PrecioCaja,
+            StockActual = p.StockActual,
+            StockMinimo = p.StockMinimo,
+            EsDestacado = p.EsDestacado,
+            VisibleWeb = p.VisibleWeb
+        };
+        _mostrarForm = true;
+    }
+
+    private async Task GuardarProductoAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_form.Nombre)) { _alerta = "Ingresa el nombre del producto."; return; }
+        if (_form.CantidadPorEmpaque.HasValue && _form.CantidadPorEmpaque > 1)
+        {
+            _form.IdUnidadEmpaque = _unidades.FirstOrDefault(u => u.Nombre == "Caja")?.IdUnidad;
+        }
+        var (ok, err) = _editandoId.HasValue
+            ? await Api.ActualizarProductoAsync(_editandoId.Value, _form)
+            : await Api.CrearProductoAsync(_form);
+
+        if (!ok) { _alerta = $"Error al guardar: {err}"; return; }
+        _mostrarForm = false;
+        _alerta = _editandoId.HasValue ? "Producto actualizado correctamente." : $"Producto {_form.SkuInterno} creado.";
+        await CargarAsync();
+    }
+
+    private void AbrirVineta(ProductoDto p)
+    {
+        _productoVineta = p;
+        _copiasVineta = 1;
+    }
+
+    private void ImprimirVinetaActual()
+    {
+        if (_productoVineta is null) return;
+        try
+        {
+            Printer.ImprimirVinetaPrecio(_productoVineta, _copiasVineta);
+            _alerta = $"Viñeta enviada a impresora ({_copiasVineta} copia(s)).";
+            _productoVineta = null;
+        }
+        catch (Exception ex)
+        {
+            _alerta = $"Impresora no disponible: {ex.Message}";
+        }
+    }
+}

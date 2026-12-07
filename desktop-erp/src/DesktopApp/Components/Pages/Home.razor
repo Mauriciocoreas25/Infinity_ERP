@@ -1,0 +1,312 @@
+@page "/"
+@inject ApiClientService Api
+@inject NavigationManager Nav
+
+<div class="sap-page-header">
+    <div>
+        <h2 style="margin:0;">Resumen Financiero</h2>
+        <span style="font-size:12.5px; color:var(--text-muted);">Ferretería La Carmenza · Ventas, utilidades, gastos y reportes de IVA</span>
+    </div>
+    <div style="display:flex; gap:8px;">
+        <button class="btn" @onclick="CargarAsync"><i class="bi bi-arrow-clockwise"></i> Actualizar</button>
+        <button class="btn btn-primary" @onclick='() => Nav.NavigateTo("/pos")'><i class="bi bi-cash-register"></i> Ir al Punto de Venta</button>
+    </div>
+</div>
+
+<div class="filter-bar">
+    <span style="font-size:11.5px; font-weight:700; color:var(--text-muted); text-transform:uppercase;">
+        <i class="bi bi-calendar3"></i> Período:
+    </span>
+    <button class="btn @(_preset == "hoy" ? "btn-primary" : "")" style="padding:5px 11px; font-size:12px;" @onclick='() => AplicarPresetAsync("hoy")'>Hoy</button>
+    <button class="btn @(_preset == "ayer" ? "btn-primary" : "")" style="padding:5px 11px; font-size:12px;" @onclick='() => AplicarPresetAsync("ayer")'>Ayer</button>
+    <button class="btn @(_preset == "semana" ? "btn-primary" : "")" style="padding:5px 11px; font-size:12px;" @onclick='() => AplicarPresetAsync("semana")'>Esta Semana</button>
+    <button class="btn @(_preset == "mes" ? "btn-primary" : "")" style="padding:5px 11px; font-size:12px;" @onclick='() => AplicarPresetAsync("mes")'>Este Mes</button>
+
+    <div style="margin-left:auto; display:flex; align-items:center; gap:8px;">
+        <label style="font-size:12px; color:var(--text-muted); font-weight:600;">Desde</label>
+        <input class="input mono" style="width:142px; padding:5px 8px; font-size:12px;" type="date" @bind="_desde" />
+        <label style="font-size:12px; color:var(--text-muted); font-weight:600;">Hasta</label>
+        <input class="input mono" style="width:142px; padding:5px 8px; font-size:12px;" type="date" @bind="_hasta" />
+        <button class="btn btn-primary" style="padding:5px 12px; font-size:12px;" @onclick="FiltrarManualAsync"><i class="bi bi-funnel-fill"></i> Filtrar</button>
+    </div>
+</div>
+
+@if (!string.IsNullOrWhiteSpace(_alerta))
+{
+    <div class="badge badge-ok" style="width:100%; padding:10px 14px; margin-bottom:14px;">
+        <i class="bi bi-check-circle-fill"></i> @_alerta
+    </div>
+}
+
+<div class="kpi-grid">
+    <div class="sap-tile tile-positive">
+        <div class="sap-tile-top">
+            <div class="kpi-label">Ventas del Período</div>
+            <div class="sap-tile-icon"><i class="bi bi-graph-up-arrow"></i></div>
+        </div>
+        <div class="kpi-value num">$@_fin.IngresosPeriodo.ToString("N2")</div>
+        <div class="kpi-sub">@_fin.CantidadVentas ventas · Caja: $@_fin.VentasPosPeriodo.ToString("N2") · Web: $@_fin.VentasWebPeriodo.ToString("N2")</div>
+    </div>
+
+    <div class="sap-tile tile-critical">
+        <div class="sap-tile-top">
+            <div class="kpi-label">Ventas del Mes</div>
+            <div class="sap-tile-icon"><i class="bi bi-calendar-check"></i></div>
+        </div>
+        <div class="kpi-value num">$@_fin.VentasMesActual.ToString("N2")</div>
+        <div class="kpi-sub">Total facturado en @DateTime.Now.ToString("MMMM yyyy")</div>
+    </div>
+
+    <div class="sap-tile tile-neutral">
+        <div class="sap-tile-top">
+            <div class="kpi-label">Ventas Acumuladas</div>
+            <div class="sap-tile-icon"><i class="bi bi-bank"></i></div>
+        </div>
+        <div class="kpi-value num">$@_fin.VentasAcumuladas.ToString("N2")</div>
+        <div class="kpi-sub">Total histórico acumulado</div>
+    </div>
+
+    <div class="sap-tile tile-neutral">
+        <div class="sap-tile-top">
+            <div class="kpi-label">Ticket Promedio</div>
+            <div class="sap-tile-icon"><i class="bi bi-receipt"></i></div>
+        </div>
+        <div class="kpi-value num">$@_fin.TicketPromedio.ToString("N2")</div>
+        <div class="kpi-sub">Promedio por venta</div>
+    </div>
+
+    <div class="sap-tile tile-positive">
+        <div class="sap-tile-top">
+            <div class="kpi-label">Utilidad Bruta</div>
+            <div class="sap-tile-icon"><i class="bi bi-currency-dollar"></i></div>
+        </div>
+        <div class="kpi-value num" style="color:var(--primary);">$@_fin.UtilidadBrutaPeriodo.ToString("N2")</div>
+        <div class="kpi-sub">Margen: <b>@_fin.MargenBrutoPct.ToString("0.00")%</b> · Costo: $@_fin.CostoVentasPeriodo.ToString("N2")</div>
+    </div>
+
+    <div class="sap-tile tile-positive">
+        <div class="sap-tile-top">
+            <div class="kpi-label">Utilidad Neta</div>
+            <div class="sap-tile-icon"><i class="bi bi-piggy-bank"></i></div>
+        </div>
+        <div class="kpi-value num" style="color:@(_fin.UtilidadNetaPeriodo >= 0 ? "var(--primary)" : "var(--danger-text)");">$@_fin.UtilidadNetaPeriodo.ToString("N2")</div>
+        <div class="kpi-sub">Descontando gastos y mermas</div>
+    </div>
+
+    <div class="sap-tile tile-negative">
+        <div class="sap-tile-top">
+            <div class="kpi-label">Gastos, Mermas y Compras</div>
+            <div class="sap-tile-icon"><i class="bi bi-arrow-down-right-circle"></i></div>
+        </div>
+        <div class="kpi-value num" style="color:var(--danger-text);">$@((_fin.TotalGastosPeriodo + _fin.TotalMermasPeriodo).ToString("N2"))</div>
+        <div class="kpi-sub">Gastos: $@_fin.TotalGastosPeriodo.ToString("N2") · Mermas: $@_fin.TotalMermasPeriodo.ToString("N2") · Compras: $@_fin.TotalComprasPeriodo.ToString("N2")</div>
+    </div>
+
+    <div class="sap-tile tile-critical">
+        <div class="sap-tile-top">
+            <div class="kpi-label">Balance de IVA (13%)</div>
+            <div class="sap-tile-icon"><i class="bi bi-calculator"></i></div>
+        </div>
+        <div class="kpi-value num">$@_fin.IvaPorPagarEstimado.ToString("N2")</div>
+        <div class="kpi-sub">Débito: $@_fin.IvaDebitoPeriodo.ToString("N2") · Crédito: $@_fin.IvaCreditoPeriodo.ToString("N2")</div>
+    </div>
+</div>
+
+@if (Api.CurrentUser?.Rol == "Admin")
+{
+    <div class="card" style="margin-bottom:14px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+            <div>
+                <h3 style="margin:0;"><i class="bi bi-file-earmark-spreadsheet-fill" style="color:var(--primary); margin-right:6px;"></i>Libros de IVA y Reportes Excel</h3>
+                <span style="font-size:12px; color:var(--text-muted);">Rango seleccionado: <b>@_desde.ToString("dd/MM/yyyy")</b> al <b>@_hasta.ToString("dd/MM/yyyy")</b></span>
+            </div>
+            <span class="badge badge-info"><i class="bi bi-folder2-open"></i> Documentos\FerreteriaLaCarmenza\Reportes</span>
+        </div>
+
+        <div class="iva-grid">
+            <button class="iva-card-btn" @onclick='() => DescargarLibroAsync("/api/v1/reportes/iva/consumidor-final/excel", "Libro_IVA_Consumidor_Final.xlsx")'>
+                <div style="display:flex; align-items:center; gap:7px;">
+                    <i class="bi bi-file-earmark-excel-fill" style="color:var(--primary); font-size:16px;"></i>
+                    <strong style="font-size:13px;">Libro Ventas Consumidor Final</strong>
+                </div>
+                <span style="font-size:11.5px; color:var(--text-muted);">Tickets, Facturas CF y Anticipos</span>
+            </button>
+            <button class="iva-card-btn" @onclick='() => DescargarLibroAsync("/api/v1/reportes/iva/contribuyentes/excel", "Libro_IVA_Contribuyentes_CCF.xlsx")'>
+                <div style="display:flex; align-items:center; gap:7px;">
+                    <i class="bi bi-file-earmark-excel-fill" style="color:var(--primary); font-size:16px;"></i>
+                    <strong style="font-size:13px;">Libro Ventas Contribuyentes (CCF)</strong>
+                </div>
+                <span style="font-size:11.5px; color:var(--text-muted);">Crédito Fiscal, Notas de Crédito y Débito</span>
+            </button>
+            <button class="iva-card-btn" @onclick='() => DescargarLibroAsync("/api/v1/reportes/iva/compras/excel", "Libro_IVA_Compras.xlsx")'>
+                <div style="display:flex; align-items:center; gap:7px;">
+                    <i class="bi bi-file-earmark-excel-fill" style="color:var(--primary); font-size:16px;"></i>
+                    <strong style="font-size:13px;">Libro de Compras</strong>
+                </div>
+                <span style="font-size:11.5px; color:var(--text-muted);">Facturas de proveedores y crédito fiscal</span>
+            </button>
+            <button class="iva-card-btn" style="border-left-color:var(--accent-gold);" @onclick='() => DescargarLibroAsync("/api/v1/reportes/utilidades-mermas/excel", "Consolidado_Utilidades_Mermas.xlsx")'>
+                <div style="display:flex; align-items:center; gap:7px;">
+                    <i class="bi bi-file-earmark-bar-graph-fill" style="color:var(--accent-gold); font-size:16px;"></i>
+                    <strong style="font-size:13px;">Reporte de Utilidades y Mermas</strong>
+                </div>
+                <span style="font-size:11.5px; color:var(--text-muted);">Ganancia por venta, gastos y averías</span>
+            </button>
+        </div>
+    </div>
+}
+
+<div style="display:grid; grid-template-columns:1fr 1.25fr; gap:14px; margin-bottom:14px;">
+    <div class="card">
+        <h3 style="margin:0 0 12px;"><i class="bi bi-pie-chart-fill" style="color:var(--primary); margin-right:6px;"></i>Cobros por Método de Pago y Saldos</h3>
+        @if (_fin.DesgloseMetodos.Count == 0)
+        {
+            <p style="font-size:12.5px; color:var(--text-muted); margin:0 0 12px;">Sin ventas registradas en este período.</p>
+        }
+        else
+        {
+            @foreach (var m in _fin.DesgloseMetodos)
+            {
+                var pct = _fin.IngresosPeriodo > 0 ? Math.Min(100m, Math.Round((m.Total / _fin.IngresosPeriodo) * 100m, 1)) : 0m;
+                <div style="margin-bottom:11px;">
+                    <div style="display:flex; justify-content:space-between; font-size:12.5px;">
+                        <span style="font-weight:600; color:var(--text-main);">@m.Metodo</span>
+                        <span class="num"><b>$@m.Total.ToString("N2")</b> <span style="color:var(--text-muted);">(@pct.ToString("0.#")%)</span></span>
+                    </div>
+                    <div class="progress-track">
+                        <div class="progress-fill" style="width:@pct.ToString("0", System.Globalization.CultureInfo.InvariantCulture)%;"></div>
+                    </div>
+                </div>
+            }
+        }
+
+        <div style="margin-top:14px; padding-top:12px; border-top:1px solid var(--border-subtle); display:grid; grid-template-columns:1fr 1fr; gap:10px; font-size:12.5px;">
+            <div>CxP Proveedores: <b class="num" style="color:var(--danger-text);">$@_fin.CxpPendiente.ToString("N2")</b></div>
+            <div>CxC Clientes: <b class="num">$@_fin.CxcPendiente.ToString("N2")</b></div>
+            <div>Pedidos Web Pend.: <b class="num" style="color:var(--primary);">@_fin.PedidosWebPendientes</b></div>
+            <div>Cambios de Precio: <b class="num" style="color:var(--warning-text);">@_fin.CambiosPrecioPendientes</b></div>
+        </div>
+    </div>
+
+    <div class="card">
+        <h3 style="margin:0 0 10px;"><i class="bi bi-bar-chart-fill" style="color:var(--accent-gold); margin-right:6px;"></i>Productos Más Vendidos</h3>
+        @if (_fin.TopProductos.Count == 0)
+        {
+            <p style="font-size:12.5px; color:var(--text-muted); margin:0;">No hay artículos vendidos en el rango seleccionado.</p>
+        }
+        else
+        {
+            <table class="table">
+                <thead>
+                    <tr>
+                        <th>SKU</th>
+                        <th>Producto</th>
+                        <th style="text-align:right;">Unidades</th>
+                        <th style="text-align:right;">Total ($)</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var tp in _fin.TopProductos)
+                    {
+                        <tr>
+                            <td class="mono">@tp.Sku</td>
+                            <td style="font-weight:600; color:var(--text-main);">@tp.Nombre</td>
+                            <td class="num" style="text-align:right;">@tp.Unidades.ToString("0.###")</td>
+                            <td class="num" style="text-align:right; font-weight:700; color:var(--primary);">$@tp.Total.ToString("N2")</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        }
+    </div>
+</div>
+
+<div class="card">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+        <h3 style="margin:0;"><i class="bi bi-exclamation-diamond-fill" style="color:var(--danger-text); margin-right:6px;"></i>Stock Bajo (3 unidades o menos)</h3>
+        <span class="badge @(_stockBajo.Count > 0 ? "badge-danger" : "badge-ok")">@_stockBajo.Count artículo(s)</span>
+    </div>
+    @if (_stockBajo.Count == 0)
+    {
+        <p style="color:var(--text-muted); margin:0;">No hay artículos con existencia baja.</p>
+    }
+    else
+    {
+        <table class="table">
+            <thead>
+                <tr>
+                    <th>SKU</th>
+                    <th>Producto</th>
+                    <th>Categoría</th>
+                    <th style="text-align:right;">Disponible</th>
+                    <th style="text-align:right;">Mínimo</th>
+                    <th>Estado</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var p in _stockBajo)
+                {
+                    <tr>
+                        <td class="mono">@p.SkuInterno</td>
+                        <td style="font-weight:600; color:var(--text-main);">@p.Nombre</td>
+                        <td>@p.CategoriaNombre</td>
+                        <td class="num" style="text-align:right;">@p.StockDisponible.ToString("0.###") @p.UnidadBaseAbrev</td>
+                        <td class="num" style="text-align:right;">@p.StockMinimo.ToString("0.###")</td>
+                        <td><span class="badge @(p.EstadoStock == "AGOTADO" ? "badge-danger" : "badge-warn")">@p.EstadoStock</span></td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+</div>
+
+@code {
+    private string _preset = "mes";
+    private DateOnly _desde = new(DateTime.Today.Year, DateTime.Today.Month, 1);
+    private DateOnly _hasta = DateOnly.FromDateTime(DateTime.Today);
+    private DashboardFinancieroDto _fin = new();
+    private List<ProductoDto> _stockBajo = new();
+    private string _alerta = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Api.IsAuthenticated) { Nav.NavigateTo("/login"); return; }
+        await CargarAsync();
+    }
+
+    private async Task AplicarPresetAsync(string preset)
+    {
+        _preset = preset;
+        var hoy = DateOnly.FromDateTime(DateTime.Today);
+        switch (preset)
+        {
+            case "hoy": _desde = hoy; _hasta = hoy; break;
+            case "ayer": _desde = hoy.AddDays(-1); _hasta = hoy.AddDays(-1); break;
+            case "semana":
+                int diff = ((int)DateTime.Today.DayOfWeek + 6) % 7;
+                _desde = hoy.AddDays(-diff); _hasta = hoy; break;
+            default:
+                _desde = new DateOnly(hoy.Year, hoy.Month, 1); _hasta = hoy; break;
+        }
+        await CargarAsync();
+    }
+
+    private async Task FiltrarManualAsync()
+    {
+        _preset = "custom";
+        await CargarAsync();
+    }
+
+    private async Task CargarAsync()
+    {
+        _fin = await Api.ObtenerDashboardFinancieroAsync(_desde, _hasta);
+        _stockBajo = await Api.BuscarProductosAsync(stockBajo: true);
+    }
+
+    private async Task DescargarLibroAsync(string baseEndpoint, string filename)
+    {
+        var url = $"{baseEndpoint}?desde={_desde:yyyy-MM-dd}&hasta={_hasta:yyyy-MM-dd}";
+        var (ok, path) = await Api.DescargarReporteExcelAsync(url, filename);
+        _alerta = ok ? $"Archivo guardado en: {path}" : $"Error al exportar: {path}";
+    }
+}

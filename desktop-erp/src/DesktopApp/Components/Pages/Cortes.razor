@@ -1,0 +1,89 @@
+@page "/cortes"
+@inject ApiClientService Api
+@inject NavigationManager Nav
+
+<h2 style="margin:0 0 14px; color:var(--text-main);">Control de Turnos y Cortes de Caja (X / Z)</h2>
+
+@if (!string.IsNullOrWhiteSpace(_mensaje))
+{
+    <div class="badge badge-info" style="width:100%; padding:10px; border-radius:8px; margin-bottom:12px;">@_mensaje</div>
+}
+
+@if (_caja?.Activa != true)
+{
+    <div class="card" style="max-width:440px;">
+        <h3 style="margin-top:0;">Apertura de Turno de Caja</h3>
+        <p style="color:var(--text-muted); font-size:13px;">Fondo inicial estándar configurado para Ferretería La Carmenza: <b>$50.00</b></p>
+        <label style="font-size:12px; font-weight:700;">Fondo Inicial en Efectivo ($)</label>
+        <input class="input num" type="number" step="1" @bind="_fondoInicial" style="margin:6px 0 12px;" />
+        <button class="btn btn-primary" @onclick="AbrirTurnoAsync">Abrir Turno de Caja</button>
+    </div>
+}
+else if (_caja.Corte is not null)
+{
+    var c = _caja.Corte;
+    <div class="kpi-grid">
+        <div class="card">
+            <div style="font-size:12px; color:var(--text-muted); font-weight:700;">FONDO INICIAL</div>
+            <div class="kpi-value num">$@c.MontoInicial.ToString("0.00")</div>
+        </div>
+        <div class="card">
+            <div style="font-size:12px; color:var(--text-muted); font-weight:700;">VENTAS EFECTIVO</div>
+            <div class="kpi-value num">$@c.TotalVentasEfectivo.ToString("0.00")</div>
+        </div>
+        <div class="card">
+            <div style="font-size:12px; color:var(--text-muted); font-weight:700;">TARJETA / TRANSF.</div>
+            <div class="kpi-value num">$@((c.TotalVentasTarjeta + c.TotalVentasTransferencia).ToString("0.00"))</div>
+        </div>
+        <div class="card">
+            <div style="font-size:12px; color:var(--text-muted); font-weight:700;">EFECTIVO ESPERADO EN GAVETA</div>
+            <div class="kpi-value num" style="color:var(--primary);">$@c.EfectivoEsperado.ToString("0.00")</div>
+        </div>
+    </div>
+
+    <div class="card" style="max-width:520px;">
+        <h3 style="margin-top:0;">Ejecutar Corte Z (Cierre Definitivo del Día)</h3>
+        <label style="font-size:12px; font-weight:700;">Efectivo Físico Contado en Arqueo ($)</label>
+        <input class="input num" type="number" step="0.01" @bind="_montoFisico" style="margin:6px 0 10px;" />
+        <div style="margin-bottom:12px; font-weight:700;">
+            Diferencia proyectada:
+            <span class="num" style="color:@((_montoFisico - c.EfectivoEsperado) == 0 ? "var(--primary)" : "var(--danger-text)")">
+                $@((_montoFisico - c.EfectivoEsperado).ToString("+0.00;-0.00;0.00"))
+            </span>
+        </div>
+        <button class="btn btn-danger" @onclick="CerrarTurnoZAsync">Confirmar Cierre Corte Z</button>
+    </div>
+}
+
+@code {
+    private CajaActivaResponseDto? _caja;
+    private decimal _fondoInicial = 50.00m;
+    private decimal _montoFisico;
+    private string _mensaje = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Api.IsAuthenticated) { Nav.NavigateTo("/login"); return; }
+        await CargarAsync();
+    }
+
+    private async Task CargarAsync()
+    {
+        _caja = await Api.ObtenerCajaActivaAsync();
+        if (_caja.Corte is not null) _montoFisico = _caja.Corte.EfectivoEsperado;
+    }
+
+    private async Task AbrirTurnoAsync()
+    {
+        var (ok, msg) = await Api.AbrirCajaAsync(_fondoInicial);
+        _mensaje = msg;
+        if (ok) await CargarAsync();
+    }
+
+    private async Task CerrarTurnoZAsync()
+    {
+        var (ok, msg) = await Api.CerrarCajaZAsync(_montoFisico);
+        _mensaje = msg;
+        if (ok) await CargarAsync();
+    }
+}

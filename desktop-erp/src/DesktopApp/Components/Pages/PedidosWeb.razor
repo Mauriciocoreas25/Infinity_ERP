@@ -1,0 +1,68 @@
+@page "/pedidos-web"
+@inject ApiClientService Api
+@inject NavigationManager Nav
+
+<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+    <h2 style="margin:0; color:var(--text-main);">Pedidos de Tienda en Línea</h2>
+    <button class="btn" @onclick="CargarAsync">Refrescar Pedidos</button>
+</div>
+
+<div class="card">
+    <table class="table">
+        <thead>
+            <tr>
+                <th>Código</th>
+                <th>Cliente / Teléfono</th>
+                <th>Entrega</th>
+                <th>Pago</th>
+                <th style="text-align:right;">Total</th>
+                <th>Estado</th>
+                <th>Acciones</th>
+            </tr>
+        </thead>
+        <tbody>
+            @if (_pedidos.Count == 0)
+            {
+                <tr><td colspan="7" style="text-align:center; padding:24px; color:var(--text-muted);">No hay pedidos web registrados todavía.</td></tr>
+            }
+            @foreach (var p in _pedidos)
+            {
+                <tr>
+                    <td class="mono" style="font-weight:700;">@p.CodigoPedido</td>
+                    <td>@p.ClienteNombre <div class="mono" style="font-size:11px; color:var(--text-muted);">@p.ClienteTelefono</div></td>
+                    <td>@p.TipoEntrega</td>
+                    <td>@p.MetodoPago (@p.EstadoPago)</td>
+                    <td class="num" style="text-align:right; font-weight:700;">$@p.Total.ToString("0.00")</td>
+                    <td><span class="badge badge-info">@p.EstadoPedido</span></td>
+                    <td style="display:flex; gap:6px;">
+                        @if (p.EstadoPedido != "Entregado" && p.EstadoPedido != "Cancelado")
+                        {
+                            <button class="btn btn-primary" style="padding:4px 8px; font-size:12px;" @onclick='() => CambiarEstado(p.IdPedidoWeb, "Entregado")'>Despachar</button>
+                            <button class="btn btn-danger" style="padding:4px 8px; font-size:12px;" @onclick='() => CambiarEstado(p.IdPedidoWeb, "Cancelado")'>Cancelar</button>
+                        }
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>
+
+@code {
+    private List<PedidoWebResumenDto> _pedidos = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Api.IsAuthenticated) { Nav.NavigateTo("/login"); return; }
+        await CargarAsync();
+    }
+
+    private async Task CargarAsync() => _pedidos = await Api.ObtenerPedidosWebAsync();
+
+    private async Task CambiarEstado(int id, string estado)
+    {
+        if (await Api.ActualizarEstadoPedidoWebAsync(id, estado))
+        {
+            await CargarAsync();
+        }
+    }
+}

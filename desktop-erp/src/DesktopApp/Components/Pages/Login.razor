@@ -1,0 +1,75 @@
+@page "/login"
+@inject ApiClientService Api
+@inject NavigationManager Nav
+
+<div class="sap-login-bg">
+    <div class="sap-login-card">
+        <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:20px;">
+            <div style="display:flex; align-items:center; gap:12px;">
+                <div class="sap-logo-badge" style="width:42px; height:42px; font-size:20px; border-radius:10px;">
+                    <i class="bi bi-wrench-adjustable"></i>
+                </div>
+                <div>
+                    <h2 style="margin:0; font-size:19px;">Ferretería La Carmenza</h2>
+                    <div style="font-size:12px; color:var(--text-muted); font-weight:500;">Sistema de Ventas e Inventario</div>
+                </div>
+            </div>
+            <button class="btn" style="padding:5px 8px;" title="Configurar conexión" @onclick="() => _mostrarServidor = !_mostrarServidor">
+                <i class="bi bi-gear"></i>
+            </button>
+        </div>
+
+        @if (!string.IsNullOrWhiteSpace(_error))
+        {
+            <div class="badge badge-danger" style="width:100%; padding:10px 12px; margin-bottom:14px;">
+                <i class="bi bi-exclamation-triangle-fill"></i> @_error
+            </div>
+        }
+
+        <div style="display:flex; flex-direction:column; gap:12px;">
+            @if (_mostrarServidor)
+            {
+                <div>
+                    <label style="font-size:11.5px; font-weight:700; color:var(--text-muted);">Dirección del Servidor</label>
+                    <input class="input mono" style="margin-top:4px;" @bind="Api.BaseUrl" />
+                </div>
+            }
+            <div>
+                <label style="font-size:11.5px; font-weight:700; color:var(--text-muted);">Usuario</label>
+                <input class="input" style="margin-top:4px;" @bind="_usuario" placeholder="Ingresa tu usuario" />
+            </div>
+            <div>
+                <label style="font-size:11.5px; font-weight:700; color:var(--text-muted);">Contraseña</label>
+                <input class="input" style="margin-top:4px;" type="password" @bind="_clave" placeholder="••••••••" @onkeydown="OnKeyDown" />
+            </div>
+            <button class="btn btn-primary" style="margin-top:6px; padding:11px; font-size:14px;" disabled="@_cargando" @onclick="Ingresar">
+                <i class="bi bi-box-arrow-in-right"></i>
+                @(_cargando ? "Ingresando..." : "Iniciar Sesión")
+            </button>
+        </div>
+    </div>
+</div>
+
+@code {
+    private string _usuario = "";
+    private string _clave = "";
+    private string _error = "";
+    private bool _cargando;
+    private bool _mostrarServidor;
+
+    private async Task OnKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter" && !_cargando) await Ingresar();
+    }
+
+    private async Task Ingresar()
+    {
+        _error = "";
+        _cargando = true;
+        var (ok, err) = await Api.LoginAsync(_usuario.Trim(), _clave);
+        _cargando = false;
+
+        if (!ok) { _error = err; return; }
+        Nav.NavigateTo("/");
+    }
+}

@@ -1,0 +1,18 @@
+# Python / FastAPI
+backend-api/.venv/
+__pycache__/
+*.pyc
+*.pyo
+.env
+*.db
+*.sqlite3
+
+# .NET / C#
+desktop-erp/**/bin/
+desktop-erp/**/obj/
+.vs/
+publicacion_pos_windows/
+
+# OS / IDE
+.DS_Store
+Thumbs.db

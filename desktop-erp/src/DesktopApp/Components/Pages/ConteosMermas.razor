@@ -1,0 +1,167 @@
+@page "/conteos"
+@inject ApiClientService Api
+@inject NavigationManager Nav
+
+<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+    <div>
+        <h2 style="margin:0; color:var(--text-main);">Conteos Físicos de Inventario y Mermas</h2>
+        <span style="font-size:12px; color:var(--text-muted);">Control de existencias físicas y registro de averías</span>
+    </div>
+    <button class="btn" @onclick="CargarAsync">Refrescar</button>
+</div>
+
+@if (!string.IsNullOrWhiteSpace(_mensaje))
+{
+    <div class="badge badge-info" style="width:100%; padding:10px; border-radius:8px; margin-bottom:12px;">@_mensaje</div>
+}
+
+<div style="display:grid; grid-template-columns:1fr 1fr; gap:16px; margin-bottom:16px;">
+    <!-- Iniciar Conteo y Escaneo Rápido -->
+    <div class="card">
+        <h3 style="margin:0 0 10px;">Sesiones de Conteo Físico</h3>
+        <div style="display:flex; gap:8px; margin-bottom:12px;">
+            <input class="input" @bind="_descConteo" placeholder="Ej. Conteo Pasillo Clavos y Tornillería" />
+            <button class="btn btn-primary" @onclick="IniciarConteoAsync">Iniciar</button>
+        </div>
+
+        @if (_sesionActiva is not null)
+        {
+            <div style="background:var(--input-bg); border:1px solid var(--border-strong); border-radius:8px; padding:10px; margin-bottom:12px;">
+                <div style="font-weight:700; margin-bottom:6px;">Escaneando en: <span class="mono">@_sesionActiva.CodigoConteo</span></div>
+                <div style="display:grid; grid-template-columns:1fr 100px auto; gap:6px;">
+                    <input class="input mono" @bind="_skuScan" placeholder="SKU (ej. FLC-000001)" />
+                    <input class="input num" type="number" step="0.5" @bind="_cantFisica" />
+                    <button class="btn btn-primary" @onclick="RegistrarEscaneoAsync">Contar</button>
+                </div>
+            </div>
+        }
+
+        <table class="table">
+            <thead><tr><th>Código</th><th>Estado</th><th style="text-align:right;">Ítems</th><th style="text-align:right;">Faltante $</th><th></th></tr></thead>
+            <tbody>
+                @foreach (var s in _conteos)
+                {
+                    <tr>
+                        <td class="mono">@s.CodigoConteo</td>
+                        <td><span class="badge @(s.Estado == "Aplicada" ? "badge-ok" : "badge-warn")">@s.Estado</span></td>
+                        <td class="num" style="text-align:right;">@s.TotalItemsAuditados</td>
+                        <td class="num" style="text-align:right; color:var(--danger-text);">$@s.TotalFaltanteDinero.ToString("0.00")</td>
+                        <td style="display:flex; gap:4px;">
+                            @if (s.Estado == "Abierta")
+                            {
+                                <button class="btn" style="padding:3px 7px; font-size:11px;" @onclick="() => _sesionActiva = s">Escanear</button>
+                                @if (Api.CurrentUser?.Rol == "Admin")
+                                {
+                                    <button class="btn btn-primary" style="padding:3px 7px; font-size:11px;" @onclick="() => AplicarAjusteAsync(s.IdSesionConteo)">Aplicar</button>
+                                }
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+
+    <!-- Mermas y Averías -->
+    <div class="card">
+        <h3 style="margin:0 0 10px;">Descargo de Mermas / Averías</h3>
+        @if (Api.CurrentUser?.Rol == "Admin")
+        {
+            <div style="display:flex; flex-direction:column; gap:8px; margin-bottom:12px;">
+                <select class="input" @bind="_mermaProdId">
+                    @foreach (var p in _productos)
+                    {
+                        <option value="@p.IdProducto">@p.SkuInterno — @p.Nombre (Stock: @p.StockActual.ToString("0.##"))</option>
+                    }
+                </select>
+                <div style="display:grid; grid-template-columns:110px 1fr; gap:8px;">
+                    <input class="input num" type="number" step="0.5" min="0.001" @bind="_mermaCant" />
+                    <select class="input" @bind="_mermaTipo">
+                        <option value="Averia">Avería / Daño</option>
+                        <option value="Vencimiento">Vencimiento</option>
+                        <option value="ConsumoInterno">Consumo Interno</option>
+                        <option value="RoboExtravio">Robo / Extravío</option>
+                    </select>
+                </div>
+                <input class="input" @bind="_mermaMotivo" placeholder="Motivo detallado del descargo..." />
+                <button class="btn btn-danger" @onclick="RegistrarMermaAsync">Registrar Merma y Descontar Stock</button>
+            </div>
+        }
+        <table class="table">
+            <thead><tr><th>SKU</th><th>Producto</th><th style="text-align:right;">Cant.</th><th style="text-align:right;">Costo $</th><th>Tipo</th></tr></thead>
+            <tbody>
+                @foreach (var m in _mermas)
+                {
+                    <tr>
+                        <td class="mono">@m.Sku</td>
+                        <td>@m.Producto</td>
+                        <td class="num" style="text-align:right;">@m.Cantidad.ToString("0.###")</td>
+                        <td class="num" style="text-align:right; color:var(--danger-text);">$@m.CostoTotal.ToString("0.00")</td>
+                        <td><span class="badge badge-warn">@m.Tipo</span></td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</div>
+
+@code {
+    private List<SesionConteoResumenDto> _conteos = new();
+    private List<MermaResumenDto> _mermas = new();
+    private List<ProductoDto> _productos = new();
+    private SesionConteoResumenDto? _sesionActiva;
+
+    private string _descConteo = "Conteo Físico General";
+    private string _skuScan = "";
+    private decimal _cantFisica = 1m;
+    private int _mermaProdId;
+    private decimal _mermaCant = 1m;
+    private string _mermaTipo = "Averia";
+    private string _mermaMotivo = "";
+    private string _mensaje = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Api.IsAuthenticated) { Nav.NavigateTo("/login"); return; }
+        await CargarAsync();
+    }
+
+    private async Task CargarAsync()
+    {
+        _conteos = await Api.ObtenerConteosAsync();
+        _mermas = await Api.ObtenerMermasAsync();
+        _productos = await Api.BuscarProductosAsync();
+        if (_mermaProdId == 0 && _productos.Count > 0) _mermaProdId = _productos[0].IdProducto;
+        _sesionActiva ??= _conteos.FirstOrDefault(c => c.Estado == "Abierta");
+    }
+
+    private async Task IniciarConteoAsync()
+    {
+        var (ok, msg) = await Api.IniciarConteoAsync(_descConteo, null);
+        _mensaje = msg;
+        if (ok) await CargarAsync();
+    }
+
+    private async Task RegistrarEscaneoAsync()
+    {
+        if (_sesionActiva is null || string.IsNullOrWhiteSpace(_skuScan)) return;
+        var (ok, msg) = await Api.EscanearConteoAsync(_sesionActiva.IdSesionConteo, _skuScan, _cantFisica, false);
+        _mensaje = msg;
+        if (ok) { _skuScan = ""; await CargarAsync(); }
+    }
+
+    private async Task AplicarAjusteAsync(int idSesion)
+    {
+        var (ok, msg) = await Api.AplicarAjusteConteoAsync(idSesion);
+        _mensaje = msg;
+        if (ok) { _sesionActiva = null; await CargarAsync(); }
+    }
+
+    private async Task RegistrarMermaAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_mermaMotivo)) { _mensaje = "Indica el motivo de la merma."; return; }
+        var (ok, msg) = await Api.RegistrarMermaAsync(_mermaProdId, _mermaCant, _mermaTipo, _mermaMotivo);
+        _mensaje = msg;
+        if (ok) { _mermaMotivo = ""; await CargarAsync(); }
+    }
+}

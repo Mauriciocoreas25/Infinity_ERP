@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Detalle de Producto — Ferretería La Carmenza</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" />
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet" />
+    <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+<div id="site-header"></div>
+
+<main class="container my-4">
+    <nav aria-label="breadcrumb" class="mb-3 small">
+        <ol class="breadcrumb mb-0">
+            <li class="breadcrumb-item"><a href="index.html">Inicio</a></li>
+            <li class="breadcrumb-item"><a href="catalogo.html">Catálogo</a></li>
+            <li id="bc-prod" class="breadcrumb-item active fw-semibold">Producto</li>
+        </ol>
+    </nav>
+
+    <div id="producto-detail-box" class="bg-white rounded-4 border p-4 shadow-sm">
+        <div class="text-muted">Cargando ficha del artículo...</div>
+    </div>
+</main>
+
+<div id="site-footer"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script src="js/config.js"></script>
+<script src="js/api.js"></script>
+<script src="js/cart.js"></script>
+<script src="js/layout.js"></script>
+<script>
+let currentProd = null;
+let currentPres = "Detalle";
+
+function setPres(pres) {
+    currentPres = pres;
+    document.querySelectorAll("[data-detail-pres]").forEach(b => {
+        b.classList.toggle("active", b.dataset.detailPres === pres);
+    });
+    const price = pres === "Caja" ? Number(currentProd.precio_caja) : Number(currentProd.precio_detalle);
+    const parts = FerreteriaUI.formatPriceParts(price);
+    document.getElementById("detail-price").innerHTML = `$${parts.ent}<sup>${parts.dec}</sup>`;
+    document.getElementById("detail-unit").textContent = pres === "Caja" ? `CAJA (${Number(currentProd.cantidad_por_empaque)} ${currentProd.unidad_base_abrev})` : currentProd.unidad_base_nombre;
+}
+
+function addDetailToCart() {
+    if (!currentProd) return;
+    const qty = Math.max(0.1, Number(document.getElementById("detail-qty").value || 1));
+    FerreteriaCart.add(currentProd, currentPres, qty);
+    FerreteriaUI.showToast(`Agregado: ${qty} × ${currentProd.nombre} (${currentPres})`);
+}
+
+document.addEventListener("DOMContentLoaded", async () => {
+    FerreteriaUI.renderHeader("catalogo");
+    FerreteriaUI.renderFooter();
+
+    const slug = new URLSearchParams(window.location.search).get("slug");
+    const box = document.getElementById("producto-detail-box");
+    if (!slug) {
+        box.innerHTML = `<div class="alert alert-warning mb-0">No se especificó ningún producto. <a href="catalogo.html">Volver al catálogo</a>.</div>`;
+        return;
+    }
+
+    try {
+        const p = await FerreteriaApi.getProductoPorSlug(slug);
+        currentProd = p;
+        document.title = `${p.nombre} — Ferretería La Carmenza`;
+        document.getElementById("bc-prod").textContent = p.nombre;
+
+        const disp = Number(p.stock_disponible || 0);
+        const hasCaja = p.precio_caja && Number(p.precio_caja) > 0 && Number(p.cantidad_por_empaque || 0) > 1;
+        const parts = FerreteriaUI.formatPriceParts(p.precio_detalle);
+        const imgHtml = p.imagen_principal_url
+            ? `<img src="${p.imagen_principal_url}" alt="${p.nombre}" class="img-fluid" style="max-height:340px; object-fit:contain;" />`
+            : `<i class="bi bi-box-seam text-secondary opacity-50" style="font-size:110px;"></i>`;
+
+        box.innerHTML = `
+        <div class="row g-4 align-items-start">
+            <div class="col-md-5">
+                <div class="bg-light rounded-3 border d-flex align-items-center justify-content-center p-4" style="min-height:320px;">
+                    ${imgHtml}
+                </div>
+            </div>
+            <div class="col-md-7">
+                <div class="d-flex gap-2 align-items-center mb-2">
+                    <span class="badge bg-primary">${p.categoria_nombre}</span>
+                    <span class="small text-muted text-uppercase fw-bold">${p.marca_nombre || "Genérica"}</span>
+                    <span class="small text-muted mono">· SKU ${p.sku_interno}</span>
+                </div>
+                <h1 class="h3 fw-bold text-dark mb-2">${p.nombre}</h1>
+                <p class="text-muted mb-3">${p.descripcion || "Artículo disponible en Ferretería La Carmenza."}</p>
+
+                <div class="p-3 rounded-3 bg-light border mb-3">
+                    <div class="d-flex align-items-baseline gap-2 mb-2">
+                        <span id="detail-price" class="flc-price-main price-num" style="font-size:32px;">$${parts.ent}<sup>${parts.dec}</sup></span>
+                        <span id="detail-unit" class="small fw-bold text-muted">${p.unidad_base_nombre}</span>
+                    </div>
+                    ${hasCaja ? `
+                    <div class="flc-pres-switch" style="max-width:340px;">
+                        <button type="button" class="active" data-detail-pres="Detalle" onclick="setPres('Detalle')">Por ${p.unidad_base_nombre}</button>
+                        <button type="button" data-detail-pres="Caja" onclick="setPres('Caja')">Por Caja x ${Number(p.cantidad_por_empaque)} ($${Number(p.precio_caja).toFixed(2)})</button>
+                    </div>` : ""}
+
+                    ${disp > 0 ? `
+                    <div class="d-flex gap-2 mt-3" style="max-width:360px;">
+                        <input id="detail-qty" type="number" class="form-control mono fw-bold" style="width:100px;" value="1" min="${p.es_granel ? '0.5' : '1'}" step="${p.es_granel ? '0.5' : '1'}" />
+                        <button type="button" class="btn btn-carmenza-yellow flex-fill" onclick="addDetailToCart()">
+                            <i class="bi bi-cart-plus-fill me-1"></i> Agregar al Carrito
+                        </button>
+                    </div>` : `<div class="alert alert-danger py-2 mb-0 mt-2">Sin existencia disponible actualmente.</div>`}
+                </div>
+
+                <div class="row g-2 small">
+                    <div class="col-sm-6">
+                        <div class="p-2 rounded border bg-white">
+                            <i class="bi bi-shop text-success me-1"></i>
+                            <strong>Retiro en tienda:</strong> ${disp > 0 ? `Disponible (${disp} ${p.unidad_base_abrev})` : "Agotado"}
+                        </div>
+                    </div>
+                    <div class="col-sm-6">
+                        <div class="p-2 rounded border bg-white">
+                            <i class="bi bi-truck text-primary me-1"></i>
+                            <strong>Envío a domicilio:</strong> Disponible en zona local
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>`;
+    } catch (e) {
+        box.innerHTML = `<div class="alert alert-warning mb-0">${e.message}</div>`;
+    }
+});
+</script>
+</body>
+</html>

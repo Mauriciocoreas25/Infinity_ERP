@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Ferretería La Carmenza | Todo en construcción, herramientas y hogar</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" />
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet" />
+    <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+<div id="site-header"></div>
+
+<main class="container my-3">
+    <!-- 1. HERO CAROUSEL ANCHO -->
+    <section class="mb-3">
+        <div id="heroCarousel" class="carousel slide" data-bs-ride="carousel">
+            <div class="carousel-inner rounded-4 shadow-sm">
+                <div class="carousel-item active">
+                    <div class="flc-hero-slide flc-hero-1 p-4 p-md-5">
+                        <div class="row align-items-center w-100 g-4">
+                            <div class="col-lg-8">
+                                <span class="badge bg-warning text-dark fw-bold mb-2">TEMPORADA DE CONSTRUCCIÓN</span>
+                                <h1 class="display-6 fw-bold mb-2">Equipa tu obra con materiales y herramientas de entrega inmediata</h1>
+                                <p class="mb-3 opacity-90">Consulta existencias reales, compra por unidad, libra, metro o caja cerrada y retira sin filas en Ruta Militar.</p>
+                                <div class="d-flex flex-wrap gap-2">
+                                    <a href="catalogo.html" class="btn btn-carmenza-yellow px-4 py-2">Ver Catálogo</a>
+                                    <a href="catalogo.html?solo_caja=1" class="btn btn-outline-light px-4 py-2">Precios por Caja</a>
+                                </div>
+                            </div>
+                            <div class="col-lg-4 d-none d-lg-block">
+                                <div class="flc-hero-pricebox">
+                                    <div class="small fw-bold text-uppercase text-muted">Compra inteligente</div>
+                                    <div class="fs-5 fw-bold text-dark mt-1">Escalas Detalle y Caja</div>
+                                    <div class="small text-muted mb-3">Ahorra al llevar caja cerrada en clavos, pintura, tornillería y herramientas.</div>
+                                    <a href="catalogo.html?solo_caja=1" class="btn btn-carmenza-blue btn-sm w-100">Explorar ahorros</a>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="carousel-item">
+                    <div class="flc-hero-slide flc-hero-2 p-4 p-md-5">
+                        <div class="row align-items-center w-100 g-4">
+                            <div class="col-lg-8">
+                                <span class="badge bg-danger fw-bold mb-2">HERRAMIENTAS ELÉCTRICAS Y MANUALES</span>
+                                <h2 class="display-6 fw-bold mb-2">Potencia y respaldo para tu taller o proyecto en casa</h2>
+                                <p class="mb-3 opacity-90">Taladros inalámbricos, martillos, medición y accesorios de marcas reconocidas con entrega local.</p>
+                                <a href="catalogo.html?q=Herramienta" class="btn btn-carmenza-yellow px-4 py-2">Ver Herramientas</a>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="carousel-item">
+                    <div class="flc-hero-slide flc-hero-3 p-4 p-md-5">
+                        <div class="row align-items-center w-100 g-4">
+                            <div class="col-lg-8">
+                                <span class="badge bg-warning text-dark fw-bold mb-2">RETIRO EN TIENDA O ENVÍO A DOMICILIO</span>
+                                <h2 class="display-6 fw-bold mb-2">Haz tu pedido en línea y dale seguimiento en todo momento</h2>
+                                <p class="mb-3 opacity-90">Paga contra entrega, por transferencia bancaria o con tarjeta en línea mediante Wompi El Salvador.</p>
+                                <a href="seguimiento.html" class="btn btn-carmenza-yellow px-4 py-2">Rastrear mi Pedido</a>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <button class="carousel-control-prev" type="button" data-bs-target="#heroCarousel" data-bs-slide="prev" style="width:48px;">
+                <span class="carousel-control-prev-icon bg-dark bg-opacity-50 rounded p-3"></span>
+            </button>
+            <button class="carousel-control-next" type="button" data-bs-target="#heroCarousel" data-bs-slide="next" style="width:48px;">
+                <span class="carousel-control-next-icon bg-dark bg-opacity-50 rounded p-3"></span>
+            </button>
+        </div>
+    </section>
+
+    <!-- 2. FRANJA SUB-HERO DE PAGOS Y ENTREGAS -->
+    <section class="flc-subhero-strip mb-4 shadow-sm">
+        <div class="d-flex align-items-center gap-3">
+            <i class="bi bi-credit-card-2-front-fill fs-3 text-primary"></i>
+            <div>
+                <div class="fw-bold text-dark">Múltiples formas de pago y entrega a tu medida</div>
+                <div class="small text-muted">Efectivo contra entrega · Transferencia bancaria · Tarjeta con Wompi · Retiro en sucursal Ruta Militar</div>
+            </div>
+        </div>
+        <a href="catalogo.html" class="btn btn-carmenza-blue btn-sm px-3">Empezar a comprar</a>
+    </section>
+
+    <!-- 3. CARRUSEL CIRCULAR: COMPRA POR CATEGORÍA -->
+    <section class="mb-5">
+        <div class="d-flex justify-content-between align-items-center mb-2">
+            <h2 class="h4 fw-bold mb-0" style="color:var(--flc-navy);">Compra por categoría</h2>
+            <a href="catalogo.html" class="small fw-bold text-decoration-none" style="color:var(--flc-blue);">Ver todas <i class="bi bi-arrow-right"></i></a>
+        </div>
+        <div class="flc-carousel-shell">
+            <button type="button" class="flc-scroll-btn prev d-none d-md-flex" onclick="FerreteriaUI.scrollTrack('cat-track', -1)"><i class="bi bi-chevron-left"></i></button>
+            <div id="cat-track" class="flc-h-scroll">
+                <div class="small text-muted py-3">Cargando departamentos...</div>
+            </div>
+            <button type="button" class="flc-scroll-btn next d-none d-md-flex" onclick="FerreteriaUI.scrollTrack('cat-track', 1)"><i class="bi bi-chevron-right"></i></button>
+        </div>
+    </section>
+
+    <!-- 4. GRILLA PROMOCIONAL ASIMÉTRICA (BENTO 4 BLOQUES) -->
+    <section class="mb-5">
+        <div class="row g-3">
+            <div class="col-lg-4">
+                <a href="catalogo.html?q=Taladro" class="flc-bento-card flc-bento-blue h-100" style="min-height:260px;">
+                    <div>
+                        <span class="badge bg-warning text-dark mb-2">EQUIPO PROFESIONAL</span>
+                        <h3 class="h4 fw-bold">Herramientas Eléctricas e Inalámbricas</h3>
+                        <p class="small opacity-90 mb-0">Rendimiento y durabilidad para trabajos exigentes en madera, metal y concreto.</p>
+                    </div>
+                    <div class="d-flex justify-content-between align-items-end mt-3">
+                        <span class="fw-bold small text-warning">Ver departamento <i class="bi bi-arrow-right"></i></span>
+                        <i class="bi bi-lightning-charge-fill opacity-25" style="font-size:64px;"></i>
+                    </div>
+                </a>
+            </div>
+            <div class="col-lg-3">
+                <a href="catalogo.html?q=Pintura" class="flc-bento-card flc-bento-gold h-100" style="min-height:260px;">
+                    <div>
+                        <span class="badge bg-dark mb-2">RENUEVA TUS ESPACIOS</span>
+                        <h3 class="h5 fw-bold">Pinturas y Accesorios</h3>
+                        <p class="small mb-0">Galones, brochas, rodillos y selladores por unidad o caja.</p>
+                    </div>
+                    <div class="d-flex justify-content-between align-items-end mt-3">
+                        <span class="fw-bold small">Ver productos <i class="bi bi-arrow-right"></i></span>
+                        <i class="bi bi-brush-fill opacity-25" style="font-size:56px;"></i>
+                    </div>
+                </a>
+            </div>
+            <div class="col-lg-5 d-flex flex-column gap-3">
+                <a href="catalogo.html?q=PVC" class="flc-bento-card flc-bento-dark flex-fill" style="min-height:122px;">
+                    <div class="d-flex justify-content-between align-items-center">
+                        <div>
+                            <span class="badge bg-primary mb-1">PLOMERÍA</span>
+                            <h3 class="h5 fw-bold mb-1">Tubería PVC y Grifería</h3>
+                            <div class="small opacity-75">Venta por metro, vara o tramo completo.</div>
+                        </div>
+                        <i class="bi bi-droplet-fill text-warning fs-1 opacity-75"></i>
+                    </div>
+                </a>
+                <a href="catalogo.html?solo_caja=1" class="flc-bento-card flc-bento-red flex-fill" style="min-height:122px;">
+                    <div class="d-flex justify-content-between align-items-center">
+                        <div>
+                            <span class="badge bg-warning text-dark mb-1">AHORRO FERRETERO</span>
+                            <h3 class="h5 fw-bold mb-1">Clavos, Tornillería y Alambres</h3>
+                            <div class="small opacity-90">Compra por libra exacta o aprovecha precio de caja cerrada.</div>
+                        </div>
+                        <i class="bi bi-box-seam-fill text-warning fs-1 opacity-75"></i>
+                    </div>
+                </a>
+            </div>
+        </div>
+    </section>
+
+    <!-- 5. ESTANTERÍA A: PRODUCTOS DESTACADOS (CARRUSEL HORIZONTAL) -->
+    <section class="mb-5">
+        <div class="d-flex justify-content-between align-items-center mb-3">
+            <h2 class="h4 fw-bold mb-0" style="color:var(--flc-navy);">Productos destacados</h2>
+            <a href="catalogo.html?destacados=1" class="small fw-bold text-decoration-none" style="color:var(--flc-blue);">Ver todos <i class="bi bi-arrow-right"></i></a>
+        </div>
+        <div class="flc-carousel-shell">
+            <button type="button" class="flc-scroll-btn prev d-none d-md-flex" onclick="FerreteriaUI.scrollTrack('destacados-track', -1)"><i class="bi bi-chevron-left"></i></button>
+            <div id="destacados-track" class="flc-h-scroll">
+                <div class="small text-muted py-3">Cargando productos destacados...</div>
+            </div>
+            <button type="button" class="flc-scroll-btn next d-none d-md-flex" onclick="FerreteriaUI.scrollTrack('destacados-track', 1)"><i class="bi bi-chevron-right"></i></button>
+        </div>
+    </section>
+
+    <!-- 6. BANNERS DIVIDIDOS 50/50 -->
+    <section class="mb-5">
+        <div class="row g-3">
+            <div class="col-md-6">
+                <a href="catalogo.html?q=Cemento" class="flc-bento-card flc-bento-blue py-4">
+                    <div class="d-flex justify-content-between align-items-center">
+                        <div>
+                            <div class="small text-warning fw-bold">OBRA GRIS</div>
+                            <h3 class="h5 fw-bold mb-1">Cementos, Láminas y Estructuras</h3>
+                            <div class="small opacity-75">Abastecimiento directo para constructores y remodelaciones.</div>
+                        </div>
+                        <i class="bi bi-bricks fs-1 text-warning opacity-75"></i>
+                    </div>
+                </a>
+            </div>
+            <div class="col-md-6">
+                <a href="catalogo.html?solo_caja=1" class="flc-bento-card flc-bento-dark py-4">
+                    <div class="d-flex justify-content-between align-items-center">
+                        <div>
+                            <div class="small text-warning fw-bold">PRECIO POR VOLUMEN</div>
+                            <h3 class="h5 fw-bold mb-1">Compra por Caja y Ahorra</h3>
+                            <div class="small opacity-75">Selecciona presentación Caja directo desde cada artículo.</div>
+                        </div>
+                        <i class="bi bi-tags-fill fs-1 text-warning opacity-75"></i>
+                    </div>
+                </a>
+            </div>
+        </div>
+    </section>
+
+    <!-- 7. ESTANTERÍA B: PROMO LATERAL + CARRUSEL DE CATÁLOGO -->
+    <section class="mb-5">
+        <div class="row g-3 align-items-stretch">
+            <div class="col-lg-3">
+                <div class="flc-bento-card flc-bento-red h-100">
+                    <div>
+                        <span class="badge bg-warning text-dark mb-2">DISPONIBILIDAD EN VIVO</span>
+                        <h3 class="h4 fw-bold">Catálogo General</h3>
+                        <p class="small opacity-90">Existencias sincronizadas con nuestra caja en tiempo real.</p>
+                    </div>
+                    <a href="catalogo.html" class="btn btn-carmenza-yellow btn-sm mt-3">Explorar todo el catálogo</a>
+                </div>
+            </div>
+            <div class="col-lg-9">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                    <h2 class="h5 fw-bold mb-0" style="color:var(--flc-navy);">Disponibles para retiro o envío hoy</h2>
+                    <a href="catalogo.html" class="small fw-bold text-decoration-none" style="color:var(--flc-blue);">Ver todos <i class="bi bi-arrow-right"></i></a>
+                </div>
+                <div class="flc-carousel-shell">
+                    <button type="button" class="flc-scroll-btn prev d-none d-md-flex" onclick="FerreteriaUI.scrollTrack('general-track', -1)"><i class="bi bi-chevron-left"></i></button>
+                    <div id="general-track" class="flc-h-scroll">
+                        <div class="small text-muted py-3">Cargando catálogo...</div>
+                    </div>
+                    <button type="button" class="flc-scroll-btn next d-none d-md-flex" onclick="FerreteriaUI.scrollTrack('general-track', 1)"><i class="bi bi-chevron-right"></i></button>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- 8. FRANJA DE 4 BENEFICIOS -->
+    <section class="mb-5">
+        <h2 class="h4 fw-bold mb-3" style="color:var(--flc-navy);">¿Por qué comprar en Ferretería La Carmenza?</h2>
+        <div class="row g-3">
+            <div class="col-sm-6 col-lg-3">
+                <div class="flc-benefit-card">
+                    <div class="flc-benefit-icon"><i class="bi bi-shop"></i></div>
+                    <div>
+                        <div class="fw-bold small">Retiro rápido en tienda</div>
+                        <div class="text-muted" style="font-size:12px;">Reserva en línea y recoge en Ruta Militar sin filas.</div>
+                    </div>
+                </div>
+            </div>
+            <div class="col-sm-6 col-lg-3">
+                <div class="flc-benefit-card">
+                    <div class="flc-benefit-icon"><i class="bi bi-truck"></i></div>
+                    <div>
+                        <div class="fw-bold small">Envío a domicilio</div>
+                        <div class="text-muted" style="font-size:12px;">Llevamos tus materiales directamente a tu obra o casa.</div>
+                    </div>
+                </div>
+            </div>
+            <div class="col-sm-6 col-lg-3">
+                <div class="flc-benefit-card">
+                    <div class="flc-benefit-icon"><i class="bi bi-box-seam"></i></div>
+                    <div>
+                        <div class="fw-bold small">Unidad, granel o caja</div>
+                        <div class="text-muted" style="font-size:12px;">Compra libras, metros exactos o cajas cerradas con descuento.</div>
+                    </div>
+                </div>
+            </div>
+            <div class="col-sm-6 col-lg-3">
+                <div class="flc-benefit-card">
+                    <div class="flc-benefit-icon"><i class="bi bi-shield-check"></i></div>
+                    <div>
+                        <div class="fw-bold small">Pago seguro</div>
+                        <div class="text-muted" style="font-size:12px;">Efectivo contra entrega, transferencia bancaria o Wompi.</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- 9. CARRUSEL DE MARCAS -->
+    <section class="mb-4">
+        <h2 class="h4 fw-bold mb-3" style="color:var(--flc-navy);">Nuestras marcas</h2>
+        <div class="flc-carousel-shell">
+            <button type="button" class="flc-scroll-btn prev d-none d-md-flex" onclick="FerreteriaUI.scrollTrack('marcas-track', -1)"><i class="bi bi-chevron-left"></i></button>
+            <div id="marcas-track" class="flc-h-scroll"></div>
+            <button type="button" class="flc-scroll-btn next d-none d-md-flex" onclick="FerreteriaUI.scrollTrack('marcas-track', 1)"><i class="bi bi-chevron-right"></i></button>
+        </div>
+    </section>
+</main>
+
+<div id="site-footer"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script src="js/config.js"></script>
+<script src="js/api.js"></script>
+<script src="js/cart.js"></script>
+<script src="js/layout.js"></script>
+<script>
+document.addEventListener("DOMContentLoaded", async () => {
+    FerreteriaUI.renderHeader("inicio");
+    FerreteriaUI.renderFooter();
+
+    try {
+        const [categorias, marcas, destacados, todos] = await Promise.all([
+            FerreteriaApi.getCategorias(),
+            FerreteriaApi.getMarcas(),
+            FerreteriaApi.getCatalogo({ destacados: true }),
+            FerreteriaApi.getCatalogo({})
+        ]);
+
+        // Categorías en círculos
+        document.getElementById("cat-track").innerHTML = categorias.map(c => `
+            <a class="flc-cat-circle-card" href="catalogo.html?categoria=${c.id_categoria}">
+                <div class="flc-cat-circle"><i class="bi ${c.icono || 'bi-box-seam'}"></i></div>
+                <div class="flc-cat-circle-label">${c.nombre}</div>
+            </a>
+        `).join("");
+
+        // Estantería Destacados
+        document.getElementById("destacados-track").innerHTML = destacados.length
+            ? destacados.map(p => FerreteriaUI.renderProductCard(p, "flc-prod-shelf-item")).join("")
+            : `<div class="alert alert-light border w-100">Aún no hay productos marcados como destacados.</div>`;
+
+        // Estantería General
+        document.getElementById("general-track").innerHTML = todos.length
+            ? todos.map(p => FerreteriaUI.renderProductCard(p, "flc-prod-shelf-item")).join("")
+            : `<div class="alert alert-light border w-100">Sin productos disponibles.</div>`;
+
+        // Carrusel de Marcas
+        document.getElementById("marcas-track").innerHTML = marcas.map(m => `
+            <a class="flc-brand-tile" href="catalogo.html?marca=${m.id_marca}">
+                ${m.nombre.toUpperCase()}
+            </a>
+        `).join("");
+    } catch (err) {
+        const msg = `<div class="alert alert-warning w-100">Conecta el servidor de la API en <code>${window.LA_CARMENZA_CONFIG.API_BASE_URL}</code> para cargar el catálogo en tiempo real.</div>`;
+        document.getElementById("destacados-track").innerHTML = msg;
+        document.getElementById("general-track").innerHTML = msg;
+    }
+});
+</script>
+</body>
+</html>

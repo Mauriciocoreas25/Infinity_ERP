@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Seguimiento de Pedido — Ferretería La Carmenza</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" />
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet" />
+    <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+<div id="site-header"></div>
+
+<main class="container my-5" style="max-width:680px;">
+    <div class="bg-white p-4 rounded-4 border shadow-sm">
+        <h1 class="h4 fw-bold mb-2" style="color:var(--flc-navy);">Consultar Estado de Pedido</h1>
+        <p class="small text-muted mb-3">Ingresa el código recibido al confirmar tu compra en línea.</p>
+        <div class="input-group mb-3">
+            <input id="cod-input" class="form-control mono" placeholder="Ej. WEB-20261207-0001" />
+            <button id="btn-buscar" class="btn btn-carmenza-yellow">Consultar</button>
+        </div>
+        <div id="resultado"></div>
+    </div>
+</main>
+
+<div id="site-footer"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script src="js/config.js"></script>
+<script src="js/api.js"></script>
+<script src="js/cart.js"></script>
+<script src="js/layout.js"></script>
+<script>
+async function buscar() {
+    const cod = document.getElementById("cod-input").value.trim();
+    if (!cod) return;
+    const out = document.getElementById("resultado");
+    try {
+        const d = await FerreteriaApi.consultarSeguimiento(cod);
+        out.innerHTML = `<div class="border rounded-3 p-3 bg-light">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+                <strong class="mono fs-5">${d.codigo_pedido}</strong>
+                <span class="badge bg-primary fs-6">${d.estado_pedido}</span>
+            </div>
+            <div class="small text-muted mb-2">Cliente: ${d.cliente_nombre} · Entrega: ${d.tipo_entrega} · Pago: ${d.metodo_pago} (${d.estado_pago})</div>
+            <ul class="list-group mb-2">
+                ${d.items.map(i => `<li class="list-group-item d-flex justify-content-between">
+                    <span>${i.cantidad} × ${i.producto} (${i.presentacion})</span>
+                    <strong class="price-num">$${Number(i.subtotal).toFixed(2)}</strong>
+                </li>`).join("")}
+            </ul>
+            <div class="text-end fw-bold fs-5 price-num">Total: $${Number(d.total).toFixed(2)}</div>
+        </div>`;
+    } catch (e) {
+        out.innerHTML = `<div class="alert alert-warning mb-0">${e.message}</div>`;
+    }
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+    FerreteriaUI.renderHeader("seguimiento");
+    FerreteriaUI.renderFooter();
+    const p = new URLSearchParams(window.location.search).get("codigo");
+    if (p) { document.getElementById("cod-input").value = p; buscar(); }
+    document.getElementById("btn-buscar").addEventListener("click", buscar);
+});
+</script>
+</body>
+</html>

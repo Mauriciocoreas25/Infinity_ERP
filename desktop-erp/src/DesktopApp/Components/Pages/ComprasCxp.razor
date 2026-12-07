@@ -1,0 +1,203 @@
+@page "/compras-cxp"
+@inject ApiClientService Api
+@inject NavigationManager Nav
+
+<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+    <div>
+        <h2 style="margin:0; color:var(--text-main);">Compras a Proveedores y Cuentas por Pagar (CxP)</h2>
+        <span style="font-size:12px; color:var(--text-muted);">Actualiza inventario, genera CxP al crédito y alerta alzas de costo</span>
+    </div>
+    <button class="btn" @onclick="CargarAsync">Refrescar</button>
+</div>
+
+@if (!string.IsNullOrWhiteSpace(_mensaje))
+{
+    <div class="badge badge-info" style="width:100%; padding:10px; border-radius:8px; margin-bottom:12px;">@_mensaje</div>
+}
+
+<div style="display:grid; grid-template-columns:1fr 1.2fr; gap:16px;">
+    <!-- Registrar Compra Rápida -->
+    <div class="card">
+        <h3 style="margin:0 0 12px; color:var(--text-main);">Registrar Factura de Compra</h3>
+        <div style="display:flex; flex-direction:column; gap:10px;">
+            <div>
+                <label style="font-size:12px; font-weight:700;">Proveedor</label>
+                <select class="input" @bind="_compra.IdProveedor">
+                    @foreach (var pr in _proveedores)
+                    {
+                        <option value="@pr.IdProveedor">@pr.Nombre (@pr.DiasCredito días créd.)</option>
+                    }
+                </select>
+            </div>
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+                <div>
+                    <label style="font-size:12px; font-weight:700;">N° Factura / CCF</label>
+                    <input class="input mono" @bind="_compra.NumeroFactura" placeholder="CCF-00125" />
+                </div>
+                <div>
+                    <label style="font-size:12px; font-weight:700;">Condición</label>
+                    <select class="input" @bind="_compra.CondicionPago">
+                        <option value="Contado">Contado</option>
+                        <option value="Credito">Crédito (Genera CxP)</option>
+                    </select>
+                </div>
+            </div>
+            <div>
+                <label style="font-size:12px; font-weight:700;">Producto</label>
+                <select class="input" @bind="_itemActual.IdProducto">
+                    @foreach (var p in _productos)
+                    {
+                        <option value="@p.IdProducto">@p.SkuInterno — @p.Nombre</option>
+                    }
+                </select>
+            </div>
+            <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px;">
+                <div>
+                    <label style="font-size:12px; font-weight:700;">Presentación</label>
+                    <select class="input" @bind="_itemActual.Presentacion">
+                        <option value="Base">Unidad Base</option>
+                        <option value="Empaque">Caja / Empaque</option>
+                    </select>
+                </div>
+                <div>
+                    <label style="font-size:12px; font-weight:700;">Cantidad</label>
+                    <input class="input num" type="number" step="1" min="0.001" @bind="_itemActual.CantidadIngresada" />
+                </div>
+                <div>
+                    <label style="font-size:12px; font-weight:700;">Costo Unit. ($)</label>
+                    <input class="input num" type="number" step="0.01" min="0.01" @bind="_itemActual.CostoUnitario" />
+                </div>
+            </div>
+            <button class="btn btn-primary" @onclick="GuardarCompraAsync">Registrar Compra e Ingresar Stock</button>
+        </div>
+    </div>
+
+    <!-- Cuentas por Pagar (CxP) -->
+    <div class="card">
+        <h3 style="margin:0 0 12px; color:var(--text-main);">Cuentas por Pagar (Proveedores)</h3>
+        <table class="table">
+            <thead>
+                <tr>
+                    <th>Factura</th>
+                    <th>Proveedor</th>
+                    <th>Vence</th>
+                    <th style="text-align:right;">Saldo</th>
+                    <th>Estado</th>
+                    <th></th>
+                </tr>
+            </thead>
+            <tbody>
+                @if (_cxp.Count == 0)
+                {
+                    <tr><td colspan="6" style="text-align:center; padding:24px; color:var(--text-muted);">No hay facturas de proveedores al crédito.</td></tr>
+                }
+                @foreach (var c in _cxp)
+                {
+                    <tr>
+                        <td class="mono">@c.NumeroFactura</td>
+                        <td>@c.Proveedor</td>
+                        <td class="mono">@c.FechaVencimiento.ToString("dd/MM/yyyy")</td>
+                        <td class="num" style="text-align:right; font-weight:700;">$@c.SaldoPendiente.ToString("0.00")</td>
+                        <td><span class="badge @(c.Estado == "Pagada" ? "badge-ok" : "badge-warn")">@c.Estado</span></td>
+                        <td>
+                            @if (c.Estado != "Pagada")
+                            {
+                                <button class="btn btn-primary" style="padding:4px 8px; font-size:12px;" @onclick="() => AbrirPagoCxp(c)">Pagar</button>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</div>
+
+@if (_cxpSeleccionada is not null)
+{
+    <div class="modal-backdrop">
+        <div class="modal-card">
+            <h3 style="margin:0 0 12px;">Registrar Pago a Proveedor — @_cxpSeleccionada.NumeroFactura</h3>
+            <p style="font-size:13px; color:var(--text-muted);">Saldo pendiente: <b class="num">$@_cxpSeleccionada.SaldoPendiente.ToString("0.00")</b></p>
+            <div style="display:flex; flex-direction:column; gap:10px;">
+                <div>
+                    <label style="font-size:12px; font-weight:700;">Monto a Pagar ($)</label>
+                    <input class="input num" type="number" step="0.01" @bind="_montoPago" />
+                </div>
+                <div>
+                    <label style="font-size:12px; font-weight:700;">Método</label>
+                    <select class="input" @bind="_metodoPago">
+                        <option value="Transferencia">Transferencia</option>
+                        <option value="Efectivo">Efectivo</option>
+                        <option value="Cheque">Cheque</option>
+                    </select>
+                </div>
+                <div>
+                    <label style="font-size:12px; font-weight:700;">Referencia / Comprobante</label>
+                    <input class="input" @bind="_referenciaPago" />
+                </div>
+                <div style="display:flex; justify-content:flex-end; gap:8px;">
+                    <button class="btn" @onclick="() => _cxpSeleccionada = null">Cancelar</button>
+                    <button class="btn btn-primary" @onclick="ConfirmarPagoCxpAsync">Confirmar Pago</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private List<ProveedorDto> _proveedores = new();
+    private List<ProductoDto> _productos = new();
+    private List<CxpResumenDto> _cxp = new();
+    private CrearCompraRequestDto _compra = new();
+    private DetalleCompraItemDto _itemActual = new() { CantidadIngresada = 10, CostoUnitario = 1.00m };
+    private string _mensaje = "";
+
+    private CxpResumenDto? _cxpSeleccionada;
+    private decimal _montoPago;
+    private string _metodoPago = "Transferencia";
+    private string _referenciaPago = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Api.IsAuthenticated) { Nav.NavigateTo("/login"); return; }
+        await CargarAsync();
+    }
+
+    private async Task CargarAsync()
+    {
+        _proveedores = await Api.ObtenerProveedoresAsync();
+        _productos = await Api.BuscarProductosAsync();
+        _cxp = await Api.ObtenerCxpAsync();
+        if (_compra.IdProveedor == 0 && _proveedores.Count > 0) _compra.IdProveedor = _proveedores[0].IdProveedor;
+        if (_itemActual.IdProducto == 0 && _productos.Count > 0) _itemActual.IdProducto = _productos[0].IdProducto;
+    }
+
+    private async Task GuardarCompraAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_compra.NumeroFactura)) { _mensaje = "Indica el número de factura."; return; }
+        _compra.Items = new List<DetalleCompraItemDto> { _itemActual };
+        var (ok, msg) = await Api.RegistrarCompraAsync(_compra);
+        _mensaje = msg;
+        if (ok)
+        {
+            _compra.NumeroFactura = "";
+            await CargarAsync();
+        }
+    }
+
+    private void AbrirPagoCxp(CxpResumenDto c)
+    {
+        _cxpSeleccionada = c;
+        _montoPago = c.SaldoPendiente;
+        _referenciaPago = "";
+    }
+
+    private async Task ConfirmarPagoCxpAsync()
+    {
+        if (_cxpSeleccionada is null) return;
+        var (ok, err) = await Api.RegistrarPagoProveedorAsync(_cxpSeleccionada.IdCxp, _montoPago, _metodoPago, _referenciaPago);
+        _mensaje = ok ? "Pago a proveedor registrado." : $"Error: {err}";
+        _cxpSeleccionada = null;
+        await CargarAsync();
+    }
+}

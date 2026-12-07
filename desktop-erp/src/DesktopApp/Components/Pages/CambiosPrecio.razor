@@ -1,0 +1,68 @@
+@page "/cambios-precio"
+@inject ApiClientService Api
+@inject NavigationManager Nav
+
+<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+    <div>
+        <h2 style="margin:0; color:var(--text-main);">Autorización de Cambios de Precio</h2>
+        <span style="font-size:13px; color:var(--text-muted);">Variaciones de costo detectadas en compras a proveedores (Solo Admin)</span>
+    </div>
+    <button class="btn" @onclick="CargarAsync">Refrescar</button>
+</div>
+
+<div class="card">
+    <table class="table">
+        <thead>
+            <tr>
+                <th>SKU</th>
+                <th>Producto</th>
+                <th style="text-align:right;">Costo Ant.</th>
+                <th style="text-align:right;">Costo Nuevo</th>
+                <th style="text-align:right;">Precio Actual</th>
+                <th style="text-align:right;">Sugerido</th>
+                <th>Resolución</th>
+            </tr>
+        </thead>
+        <tbody>
+            @if (_pendientes.Count == 0)
+            {
+                <tr><td colspan="7" style="text-align:center; padding:24px; color:var(--text-muted);">No hay cambios de precio pendientes de autorización.</td></tr>
+            }
+            @foreach (var item in _pendientes)
+            {
+                <tr>
+                    <td class="mono">@item.Sku</td>
+                    <td style="font-weight:600; color:var(--text-main);">@item.Producto</td>
+                    <td class="num" style="text-align:right;">$@item.CostoAnterior.ToString("0.00")</td>
+                    <td class="num" style="text-align:right; font-weight:700;">$@item.CostoNuevo.ToString("0.00")</td>
+                    <td class="num" style="text-align:right;">$@item.PrecioDetalleAnterior.ToString("0.00")</td>
+                    <td class="num" style="text-align:right; color:var(--primary); font-weight:700;">$@item.PrecioDetalleSugerido.ToString("0.00")</td>
+                    <td style="display:flex; gap:6px;">
+                        <button class="btn btn-primary" style="padding:4px 8px; font-size:12px;" @onclick="() => Resolver(item.IdCambioPrecio, true, item.PrecioDetalleSugerido)">Aprobar</button>
+                        <button class="btn btn-danger" style="padding:4px 8px; font-size:12px;" @onclick="() => Resolver(item.IdCambioPrecio, false, null)">Rechazar</button>
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>
+
+@code {
+    private List<CambioPrecioDto> _pendientes = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Api.IsAuthenticated) { Nav.NavigateTo("/login"); return; }
+        await CargarAsync();
+    }
+
+    private async Task CargarAsync() => _pendientes = await Api.ObtenerCambiosPrecioPendientesAsync();
+
+    private async Task Resolver(int id, bool aprobar, decimal? precio)
+    {
+        if (await Api.ResolverCambioPrecioAsync(id, aprobar, precio))
+        {
+            await CargarAsync();
+        }
+    }
+}

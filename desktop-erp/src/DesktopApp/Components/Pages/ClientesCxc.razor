@@ -1,0 +1,127 @@
+@page "/clientes"
+@inject ApiClientService Api
+@inject NavigationManager Nav
+
+<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+    <div>
+        <h2 style="margin:0; color:var(--text-main);">Clientes y Cuentas por Cobrar (CxC)</h2>
+        <span style="font-size:12px; color:var(--text-muted);">Directorio de clientes, saldos por anticipos y abonos</span>
+    </div>
+    <button class="btn" @onclick="CargarAsync">Refrescar</button>
+</div>
+
+@if (!string.IsNullOrWhiteSpace(_mensaje))
+{
+    <div class="badge badge-info" style="width:100%; padding:10px; border-radius:8px; margin-bottom:12px;">@_mensaje</div>
+}
+
+<div style="display:grid; grid-template-columns:1fr 1.2fr; gap:16px;">
+    <div class="card">
+        <h3 style="margin:0 0 10px;">Nuevo Cliente</h3>
+        <div style="display:flex; flex-direction:column; gap:8px; margin-bottom:14px;">
+            <input class="input" @bind="_nuevo.Nombre" placeholder="Nombre o Razón Social *" />
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+                <input class="input mono" @bind="_nuevo.Documento" placeholder="DUI / NIT" />
+                <input class="input mono" @bind="_nuevo.Telefono" placeholder="Teléfono" />
+            </div>
+            @if (Api.CurrentUser?.Rol == "Admin")
+            {
+                <label style="font-size:13px;"><input type="checkbox" @bind="_nuevo.PermiteCredito" /> Autorizar línea de crédito (CxC)</label>
+                @if (_nuevo.PermiteCredito)
+                {
+                    <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+                        <input class="input num" type="number" step="10" @bind="_nuevo.LimiteCredito" placeholder="Límite ($)" />
+                        <input class="input num" type="number" @bind="_nuevo.DiasCredito" placeholder="Días plazo" />
+                    </div>
+                }
+            }
+            <button class="btn btn-primary" @onclick="GuardarClienteAsync">Guardar Cliente</button>
+        </div>
+
+        <table class="table">
+            <thead><tr><th>Nombre</th><th>Teléfono</th><th>Crédito</th></tr></thead>
+            <tbody>
+                @foreach (var c in _clientes)
+                {
+                    <tr>
+                        <td style="font-weight:600;">@c.Nombre</td>
+                        <td class="mono">@(c.Telefono ?? "-")</td>
+                        <td>
+                            @if (c.PermiteCredito)
+                            {
+                                <span class="badge badge-ok">Hasta $@c.LimiteCredito.ToString("0.00")</span>
+                            }
+                            else
+                            {
+                                <span class="badge badge-info">Contado</span>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+
+    <div class="card">
+        <h3 style="margin:0 0 10px;">Cuentas por Cobrar (CxC)</h3>
+        <table class="table">
+            <thead><tr><th>Comp.</th><th>Cliente</th><th>Vence</th><th style="text-align:right;">Saldo</th><th>Estado</th><th></th></tr></thead>
+            <tbody>
+                @if (_cxc.Count == 0)
+                {
+                    <tr><td colspan="6" style="text-align:center; padding:24px; color:var(--text-muted);">No hay cuentas por cobrar activas.</td></tr>
+                }
+                @foreach (var cx in _cxc)
+                {
+                    <tr>
+                        <td class="mono">@cx.NumComprobante</td>
+                        <td>@cx.Cliente</td>
+                        <td class="mono">@cx.FechaVencimiento.ToString("dd/MM/yyyy")</td>
+                        <td class="num" style="text-align:right; font-weight:700;">$@cx.SaldoPendiente.ToString("0.00")</td>
+                        <td><span class="badge @(cx.Estado == "Pagada" ? "badge-ok" : "badge-warn")">@cx.Estado</span></td>
+                        <td>
+                            @if (cx.Estado != "Pagada")
+                            {
+                                <button class="btn btn-primary" style="padding:3px 8px; font-size:12px;" @onclick="() => AbonarTotalAsync(cx)">Liquidar</button>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</div>
+
+@code {
+    private List<ClienteDto> _clientes = new();
+    private List<CxcResumenDto> _cxc = new();
+    private ClienteDto _nuevo = new();
+    private string _mensaje = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Api.IsAuthenticated) { Nav.NavigateTo("/login"); return; }
+        await CargarAsync();
+    }
+
+    private async Task CargarAsync()
+    {
+        _clientes = await Api.ObtenerClientesAsync();
+        _cxc = await Api.ObtenerCxcAsync();
+    }
+
+    private async Task GuardarClienteAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_nuevo.Nombre)) return;
+        var (ok, msg) = await Api.CrearClienteAsync(_nuevo);
+        _mensaje = msg;
+        if (ok) { _nuevo = new(); await CargarAsync(); }
+    }
+
+    private async Task AbonarTotalAsync(CxcResumenDto cx)
+    {
+        var (ok, msg) = await Api.RegistrarAbonoCxcAsync(cx.IdCxc, cx.SaldoPendiente, "Efectivo");
+        _mensaje = msg;
+        if (ok) await CargarAsync();
+    }
+}

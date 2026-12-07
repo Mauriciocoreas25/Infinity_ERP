@@ -1,0 +1,303 @@
+@page "/ventas"
+@inject ApiClientService Api
+@inject ThermalPrintService Printer
+@inject NavigationManager Nav
+
+<div class="sap-page-header">
+    <div>
+        <h2 style="margin:0;">Historial de Ventas</h2>
+        <span style="font-size:12.5px; color:var(--text-muted);">Consulta de comprobantes emitidos por fecha, tipo de documento, cliente o estado</span>
+    </div>
+    <div style="display:flex; gap:8px;">
+        <button class="btn" @onclick="CargarAsync"><i class="bi bi-arrow-clockwise"></i> Actualizar</button>
+        <button class="btn btn-primary" @onclick='() => Nav.NavigateTo("/pos")'><i class="bi bi-cash-register"></i> Nueva Venta</button>
+    </div>
+</div>
+
+<!-- Filtros por Fecha, Día, Tipo y Estado -->
+<div class="filter-bar">
+    <button class="btn @(_preset == "hoy" ? "btn-primary" : "")" style="padding:5px 10px; font-size:12px;" @onclick='() => AplicarPresetAsync("hoy")'>Hoy</button>
+    <button class="btn @(_preset == "ayer" ? "btn-primary" : "")" style="padding:5px 10px; font-size:12px;" @onclick='() => AplicarPresetAsync("ayer")'>Ayer</button>
+    <button class="btn @(_preset == "semana" ? "btn-primary" : "")" style="padding:5px 10px; font-size:12px;" @onclick='() => AplicarPresetAsync("semana")'>Esta Semana</button>
+    <button class="btn @(_preset == "mes" ? "btn-primary" : "")" style="padding:5px 10px; font-size:12px;" @onclick='() => AplicarPresetAsync("mes")'>Este Mes</button>
+
+    <input class="input mono" style="width:138px; padding:5px 8px; font-size:12px;" type="date" @bind="_desde" />
+    <input class="input mono" style="width:138px; padding:5px 8px; font-size:12px;" type="date" @bind="_hasta" />
+
+    <select class="input" style="width:140px; padding:5px 8px; font-size:12px;" @bind="_tipoFiltro">
+        <option value="">Todos los tipos</option>
+        <option value="Ticket">Ticket</option>
+        <option value="Factura">Factura CF</option>
+        <option value="CCF">Crédito Fiscal</option>
+        <option value="Anticipo">Anticipo</option>
+        <option value="NotaCredito">Nota Crédito</option>
+        <option value="NotaDebito">Nota Débito</option>
+        <option value="Remision">Remisión</option>
+    </select>
+
+    <select class="input" style="width:130px; padding:5px 8px; font-size:12px;" @bind="_estadoFiltro">
+        <option value="">Todos estados</option>
+        <option value="Completada">Completada</option>
+        <option value="Pendiente">Pendiente</option>
+        <option value="Anulada">Anulada</option>
+    </select>
+
+    <input class="input" style="width:180px; padding:5px 8px; font-size:12px;" placeholder="Comprobante o cliente..." @bind="_q" @bind:event="oninput" />
+    <button class="btn btn-primary" style="padding:5px 12px; font-size:12px;" @onclick="FiltrarManualAsync"><i class="bi bi-search"></i> Buscar</button>
+</div>
+
+@if (!string.IsNullOrWhiteSpace(_mensaje))
+{
+    <div class="badge badge-ok" style="width:100%; padding:10px 14px; margin-bottom:12px;">@_mensaje</div>
+}
+
+<!-- Resumen del rango filtrado -->
+<div class="kpi-grid" style="margin-bottom:14px;">
+    <div class="sap-tile tile-positive">
+        <div class="kpi-label">Comprobantes Encontrados</div>
+        <div class="kpi-value num">@_ventas.Count</div>
+        <div class="kpi-sub">@_ventas.Count(v => v.Estado != "Anulada") válidos · @_ventas.Count(v => v.Estado == "Anulada") anulados</div>
+    </div>
+    <div class="sap-tile tile-positive">
+        <div class="kpi-label">Total Facturado (Válido)</div>
+        <div class="kpi-value num" style="color:var(--primary);">$@_ventas.Where(v => v.Estado != "Anulada" && v.TipoComprobante != "Remision").Sum(v => v.TipoComprobante == "NotaCredito" ? -v.Total : v.Total).ToString("N2")</div>
+        <div class="kpi-sub">Del @_desde.ToString("dd/MM/yyyy") al @_hasta.ToString("dd/MM/yyyy")</div>
+    </div>
+    <div class="sap-tile tile-negative">
+        <div class="kpi-label">Total Anulado</div>
+        <div class="kpi-value num" style="color:var(--danger-text);">$@_ventas.Where(v => v.Estado == "Anulada").Sum(v => v.Total).ToString("N2")</div>
+        <div class="kpi-sub">Documentos invalidados con reintegro</div>
+    </div>
+</div>
+
+<div class="card">
+    <table class="table">
+        <thead>
+            <tr>
+                <th>Fecha y Hora</th>
+                <th>Comprobante</th>
+                <th>Tipo</th>
+                <th>Cliente</th>
+                <th>Pago</th>
+                <th style="text-align:right;">Total ($)</th>
+                <th>Estado</th>
+                <th>Acciones</th>
+            </tr>
+        </thead>
+        <tbody>
+            @if (_ventas.Count == 0)
+            {
+                <tr><td colspan="8" style="text-align:center; padding:26px; color:var(--text-muted);">No se encontraron ventas en el rango seleccionado.</td></tr>
+            }
+            @foreach (var v in _ventas)
+            {
+                <tr>
+                    <td class="mono" style="font-size:12px;">@v.FechaHora.ToString("dd/MM/yyyy HH:mm")</td>
+                    <td class="mono" style="font-weight:700; color:var(--text-main);">@v.NumComprobante</td>
+                    <td><span class="badge badge-info">@v.TipoComprobante</span></td>
+                    <td>@v.Cliente</td>
+                    <td>@v.MetodoPago</td>
+                    <td class="num" style="text-align:right; font-weight:700;">$@v.Total.ToString("N2")</td>
+                    <td>
+                        <span class="badge @(v.Estado == "Completada" ? "badge-ok" : (v.Estado == "Pendiente" ? "badge-warn" : "badge-danger"))">@v.Estado</span>
+                    </td>
+                    <td style="display:flex; gap:6px;">
+                        <button class="btn" style="padding:4px 8px; font-size:12px;" @onclick="() => VerDetalleAsync(v.IdVenta)">
+                            <i class="bi bi-eye"></i> Detalle
+                        </button>
+                        @if (Api.CurrentUser?.Rol == "Admin" && v.Estado != "Anulada")
+                        {
+                            <button class="btn btn-danger" style="padding:4px 8px; font-size:12px;" @onclick="() => AbrirAnular(v)">
+                                Anular
+                            </button>
+                        }
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>
+
+<!-- Modal Detalle de Venta y Reimpresión -->
+@if (_detalleSeleccionado is not null)
+{
+    <div class="modal-backdrop">
+        <div class="modal-card" style="width:640px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+                <div>
+                    <h3 style="margin:0;">Comprobante @_detalleSeleccionado.NumComprobante (@_detalleSeleccionado.TipoComprobante)</h3>
+                    <span style="font-size:12px; color:var(--text-muted);">
+                        @_detalleSeleccionado.FechaHora.ToString("dd/MM/yyyy HH:mm") · Cliente: <b>@_detalleSeleccionado.Cliente</b> · Pago: @_detalleSeleccionado.MetodoPago
+                    </span>
+                </div>
+                <span class="badge @(_detalleSeleccionado.Estado == "Completada" ? "badge-ok" : (_detalleSeleccionado.Estado == "Pendiente" ? "badge-warn" : "badge-danger"))">
+                    @_detalleSeleccionado.Estado
+                </span>
+            </div>
+
+            @if (!string.IsNullOrWhiteSpace(_detalleSeleccionado.MotivoAnulacion))
+            {
+                <div class="badge badge-danger" style="width:100%; padding:8px 10px; margin-bottom:10px;">
+                    Motivo de anulación: @_detalleSeleccionado.MotivoAnulacion
+                </div>
+            }
+
+            <table class="table" style="margin-bottom:12px;">
+                <thead>
+                    <tr>
+                        <th>SKU</th>
+                        <th>Producto</th>
+                        <th>Pres.</th>
+                        <th style="text-align:right;">Cant.</th>
+                        <th style="text-align:right;">P. Unit.</th>
+                        <th style="text-align:right;">Subtotal</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var d in _detalleSeleccionado.Detalles)
+                    {
+                        <tr>
+                            <td class="mono">@d.Sku</td>
+                            <td style="font-weight:600;">@d.Producto</td>
+                            <td>@d.Presentacion</td>
+                            <td class="num" style="text-align:right;">@d.CantidadVendida.ToString("0.###")</td>
+                            <td class="num" style="text-align:right;">$@d.PrecioUnitario.ToString("0.00")</td>
+                            <td class="num" style="text-align:right; font-weight:700;">$@d.Subtotal.ToString("0.00")</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+
+            <div style="display:flex; justify-content:space-between; align-items:center; padding-top:8px; border-top:1px solid var(--border-color);">
+                <div style="font-size:12.5px;">
+                    Neto: <b class="num">$@_detalleSeleccionado.Subtotal.ToString("N2")</b> ·
+                    IVA 13%: <b class="num">$@_detalleSeleccionado.Impuesto.ToString("N2")</b> ·
+                    Total: <b class="num" style="font-size:16px; color:var(--primary);">$@_detalleSeleccionado.Total.ToString("N2")</b>
+                </div>
+                <div style="display:flex; gap:8px;">
+                    <button class="btn" @onclick="ReimprimirDetalle"><i class="bi bi-printer"></i> Reimprimir</button>
+                    <button class="btn btn-primary" @onclick="() => _detalleSeleccionado = null">Cerrar</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+<!-- Modal Confirmar Anulación (Admin) -->
+@if (_ventaAnular is not null)
+{
+    <div class="modal-backdrop">
+        <div class="modal-card">
+            <h3 style="margin:0 0 8px; color:var(--danger-text);">Anular Comprobante @_ventaAnular.NumComprobante</h3>
+            <p style="font-size:12.5px; color:var(--text-muted); margin:0 0 10px;">
+                Esta acción anulará el documento por <b class="num">$@_ventaAnular.Total.ToString("N2")</b> y reintegrará los artículos al inventario y al Kardex.
+            </p>
+            <input class="input" @bind="_motivoAnulacion" placeholder="Ingresa el motivo de la anulación *" style="margin-bottom:12px;" />
+            <div style="display:flex; justify-content:flex-end; gap:8px;">
+                <button class="btn" @onclick="() => _ventaAnular = null">Cancelar</button>
+                <button class="btn btn-danger" @onclick="ConfirmarAnulacionAsync">Confirmar Anulación</button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private string _preset = "hoy";
+    private DateOnly _desde = DateOnly.FromDateTime(DateTime.Today);
+    private DateOnly _hasta = DateOnly.FromDateTime(DateTime.Today);
+    private string _tipoFiltro = "";
+    private string _estadoFiltro = "";
+    private string _q = "";
+    private string _mensaje = "";
+
+    private List<VentaHistorialDto> _ventas = new();
+    private VentaDetalleCompletoDto? _detalleSeleccionado;
+    private VentaHistorialDto? _ventaAnular;
+    private string _motivoAnulacion = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Api.IsAuthenticated) { Nav.NavigateTo("/login"); return; }
+        await CargarAsync();
+    }
+
+    private async Task AplicarPresetAsync(string preset)
+    {
+        _preset = preset;
+        var hoy = DateOnly.FromDateTime(DateTime.Today);
+        switch (preset)
+        {
+            case "hoy": _desde = hoy; _hasta = hoy; break;
+            case "ayer": _desde = hoy.AddDays(-1); _hasta = hoy.AddDays(-1); break;
+            case "semana":
+                int diff = ((int)DateTime.Today.DayOfWeek + 6) % 7;
+                _desde = hoy.AddDays(-diff); _hasta = hoy; break;
+            default:
+                _desde = new DateOnly(hoy.Year, hoy.Month, 1); _hasta = hoy; break;
+        }
+        await CargarAsync();
+    }
+
+    private async Task FiltrarManualAsync()
+    {
+        _preset = "custom";
+        await CargarAsync();
+    }
+
+    private async Task CargarAsync()
+    {
+        _ventas = await Api.ObtenerHistorialVentasAsync(_desde, _hasta, _tipoFiltro, _estadoFiltro, _q);
+    }
+
+    private async Task VerDetalleAsync(int idVenta)
+    {
+        _detalleSeleccionado = await Api.ObtenerDetalleVentaAsync(idVenta);
+    }
+
+    private void ReimprimirDetalle()
+    {
+        if (_detalleSeleccionado is null) return;
+        try
+        {
+            var dto = new VentaCreadaDto
+            {
+                IdVenta = _detalleSeleccionado.IdVenta,
+                NumComprobante = _detalleSeleccionado.NumComprobante,
+                Subtotal = _detalleSeleccionado.Subtotal,
+                Impuesto = _detalleSeleccionado.Impuesto,
+                Total = _detalleSeleccionado.Total,
+                MontoPagado = _detalleSeleccionado.MontoPagado,
+                Cambio = _detalleSeleccionado.Cambio
+            };
+            var lineas = _detalleSeleccionado.Detalles.Select(d => new CartLineItem
+            {
+                Producto = new ProductoDto { Nombre = d.Producto, PrecioDetalle = d.PrecioUnitario, PrecioCaja = d.PrecioUnitario },
+                EsModoCaja = d.Presentacion == "Caja",
+                Cantidad = d.CantidadVendida,
+                Descuento = d.Descuento
+            }).ToList();
+
+            Printer.ImprimirTicketVenta(dto, lineas, Api.CurrentUser?.NombreCompleto ?? "Caja", _detalleSeleccionado.TipoComprobante.ToUpperInvariant());
+            _mensaje = $"Reimpresión enviada para {_detalleSeleccionado.NumComprobante}.";
+        }
+        catch (Exception ex)
+        {
+            _mensaje = $"Impresora no disponible: {ex.Message}";
+        }
+    }
+
+    private void AbrirAnular(VentaHistorialDto v)
+    {
+        _ventaAnular = v;
+        _motivoAnulacion = "";
+    }
+
+    private async Task ConfirmarAnulacionAsync()
+    {
+        if (_ventaAnular is null || string.IsNullOrWhiteSpace(_motivoAnulacion)) return;
+        var (ok, msg) = await Api.AnularVentaAsync(_ventaAnular.IdVenta, _motivoAnulacion.Trim());
+        _mensaje = msg;
+        _ventaAnular = null;
+        if (ok) await CargarAsync();
+    }
+}

@@ -1,0 +1,51 @@
+@page "/reportes"
+@inject ApiClientService Api
+@inject NavigationManager Nav
+
+<div class="sap-page-header">
+    <div>
+        <h2 style="margin:0;">Reportes Excel</h2>
+        <span style="font-size:12.5px; color:var(--text-muted);">Exportación directa a .xlsx en Documentos\FerreteriaLaCarmenza\Reportes</span>
+    </div>
+    <div style="display:flex; gap:8px;">
+        <button class="btn" @onclick='() => Nav.NavigateTo("/ventas")'><i class="bi bi-receipt-cutoff"></i> Ir a Historial de Ventas</button>
+        <button class="btn" @onclick='() => Nav.NavigateTo("/kardex")'><i class="bi bi-arrow-left-right"></i> Ir a Kardex</button>
+    </div>
+</div>
+
+@if (!string.IsNullOrWhiteSpace(_mensaje))
+{
+    <div class="badge badge-ok" style="width:100%; padding:10px 14px; margin-bottom:14px;">@_mensaje</div>
+}
+
+<div class="kpi-grid">
+    <div class="card">
+        <h3 style="margin:0 0 6px;">Reporte de Ventas y Utilidad Bruta</h3>
+        <p style="font-size:12.5px; color:var(--text-muted); margin:0 0 12px;">Ventas completadas con desglose de IVA 13%, costo real y utilidad por transacción.</p>
+        <button class="btn btn-primary" @onclick='() => DescargarAsync("/api/v1/reportes/ventas/excel", "Ventas_La_Carmenza.xlsx")'>
+            <i class="bi bi-file-earmark-excel-fill"></i> Exportar Ventas (.xlsx)
+        </button>
+    </div>
+    <div class="card">
+        <h3 style="margin:0 0 6px;">Inventario Valorizado a Costo</h3>
+        <p style="font-size:12.5px; color:var(--text-muted); margin:0 0 12px;">Stock físico, reservado web, disponible real, stock mínimo y valor total en dólares.</p>
+        <button class="btn btn-primary" @onclick='() => DescargarAsync("/api/v1/reportes/inventario/excel", "Inventario_La_Carmenza.xlsx")'>
+            <i class="bi bi-file-earmark-excel-fill"></i> Exportar Inventario (.xlsx)
+        </button>
+    </div>
+</div>
+
+@code {
+    private string _mensaje = "";
+
+    protected override void OnInitialized()
+    {
+        if (!Api.IsAuthenticated) Nav.NavigateTo("/login");
+    }
+
+    private async Task DescargarAsync(string endpoint, string filename)
+    {
+        var (ok, path) = await Api.DescargarReporteExcelAsync(endpoint, filename);
+        _mensaje = ok ? $"Reporte guardado en: {path}" : $"Error al exportar: {path}";
+    }
+}

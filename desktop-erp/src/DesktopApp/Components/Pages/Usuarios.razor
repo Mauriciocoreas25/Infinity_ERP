@@ -1,0 +1,159 @@
+@page "/usuarios"
+@inject ApiClientService Api
+@inject NavigationManager Nav
+
+<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+    <div>
+        <h2 style="margin:0; color:var(--text-main);">Usuarios y Roles del Sistema</h2>
+        <span style="font-size:12px; color:var(--text-muted);">Administración de personal de caja, bodega y administradores (Solo Admin)</span>
+    </div>
+    <button class="btn btn-primary" @onclick="AbrirModalNuevo">+ Nuevo Usuario</button>
+</div>
+
+@if (!string.IsNullOrWhiteSpace(_mensaje))
+{
+    <div class="badge badge-info" style="width:100%; padding:10px; border-radius:8px; margin-bottom:12px;">@_mensaje</div>
+}
+
+<div class="card">
+    <table class="table">
+        <thead>
+            <tr>
+                <th>Nombre Completo</th>
+                <th>Usuario</th>
+                <th>Correo</th>
+                <th>Rol</th>
+                <th>Estado</th>
+                <th>Último Acceso</th>
+                <th>Acción</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var u in _usuarios)
+            {
+                <tr>
+                    <td style="font-weight:700; color:var(--text-main);">@u.NombreCompleto</td>
+                    <td class="mono">@u.UsuarioNombre</td>
+                    <td>@(u.Correo ?? "-")</td>
+                    <td><span class="badge @(u.Rol == "Admin" ? "badge-ok" : "badge-info")">@u.Rol</span></td>
+                    <td><span class="badge @(u.Estado ? "badge-ok" : "badge-danger")">@(u.Estado ? "Activo" : "Inactivo")</span></td>
+                    <td class="mono" style="font-size:12px;">@(u.UltimoAcceso?.ToString("dd/MM/yyyy HH:mm") ?? "Nunca")</td>
+                    <td>
+                        <button class="btn" style="padding:4px 8px; font-size:12px;" @onclick="() => AbrirModalEditar(u)">Editar</button>
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>
+
+@if (_mostrarModal)
+{
+    <div class="modal-backdrop">
+        <div class="modal-card">
+            <h3 style="margin:0 0 12px; color:var(--text-main);">@(_editId.HasValue ? "Editar Usuario" : "Nuevo Usuario")</h3>
+            <div style="display:flex; flex-direction:column; gap:10px;">
+                <div>
+                    <label style="font-size:12px; font-weight:700;">Nombre Completo *</label>
+                    <input class="input" @bind="_nombre" />
+                </div>
+                <div>
+                    <label style="font-size:12px; font-weight:700;">Nombre de Usuario *</label>
+                    <input class="input mono" @bind="_usuarioNombre" disabled="@_editId.HasValue" placeholder="ej. maria.caja" />
+                </div>
+                <div>
+                    <label style="font-size:12px; font-weight:700;">Correo (Opcional)</label>
+                    <input class="input" @bind="_correo" />
+                </div>
+                <div>
+                    <label style="font-size:12px; font-weight:700;">Rol</label>
+                    <select class="input" @bind="_idRol">
+                        @foreach (var r in _roles)
+                        {
+                            <option value="@r.IdRol">@r.Nombre</option>
+                        }
+                    </select>
+                </div>
+                <div>
+                    <label style="font-size:12px; font-weight:700;">@(_editId.HasValue ? "Nueva Contraseña (dejar vacío para mantener)" : "Contraseña *")</label>
+                    <input class="input" type="password" @bind="_clave" placeholder="Mínimo 4 caracteres" />
+                </div>
+                @if (_editId.HasValue)
+                {
+                    <label style="font-size:13px;"><input type="checkbox" @bind="_estado" /> Usuario Activo</label>
+                }
+                <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:6px;">
+                    <button class="btn" @onclick="() => _mostrarModal = false">Cancelar</button>
+                    <button class="btn btn-primary" @onclick="GuardarAsync">Guardar</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private List<UsuarioGestionDto> _usuarios = new();
+    private List<RolDto> _roles = new();
+    private string _mensaje = "";
+
+    private bool _mostrarModal;
+    private int? _editId;
+    private string _nombre = "";
+    private string _usuarioNombre = "";
+    private string _correo = "";
+    private int _idRol = 2;
+    private string _clave = "";
+    private bool _estado = true;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Api.IsAuthenticated) { Nav.NavigateTo("/login"); return; }
+        _roles = await Api.ObtenerRolesAsync();
+        await CargarAsync();
+    }
+
+    private async Task CargarAsync() => _usuarios = await Api.ObtenerUsuariosAsync();
+
+    private void AbrirModalNuevo()
+    {
+        _editId = null;
+        _nombre = "";
+        _usuarioNombre = "";
+        _correo = "";
+        _idRol = 2;
+        _clave = "";
+        _estado = true;
+        _mostrarModal = true;
+    }
+
+    private void AbrirModalEditar(UsuarioGestionDto u)
+    {
+        _editId = u.IdUsuario;
+        _nombre = u.NombreCompleto;
+        _usuarioNombre = u.UsuarioNombre;
+        _correo = u.Correo ?? "";
+        _idRol = u.IdRol;
+        _clave = "";
+        _estado = u.Estado;
+        _mostrarModal = true;
+    }
+
+    private async Task GuardarAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_nombre) || string.IsNullOrWhiteSpace(_usuarioNombre))
+        {
+            _mensaje = "Completa nombre y usuario.";
+            return;
+        }
+        var (ok, msg) = _editId.HasValue
+            ? await Api.ActualizarUsuarioAsync(_editId.Value, _nombre, _correo, _idRol, _estado, _clave)
+            : await Api.CrearUsuarioAsync(_nombre, _usuarioNombre, _correo, _clave, _idRol);
+
+        _mensaje = msg;
+        if (ok)
+        {
+            _mostrarModal = false;
+            await CargarAsync();
+        }
+    }
+}
