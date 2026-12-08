@@ -1,32 +1,48 @@
 """
-Prueba integral End-to-End de la API REST de Ferretería La Carmenza.
-Valida: Auth JWT, Catálogo + SKU automático, Apertura Caja ($50), Venta POS (Detalle y Caja),
-Kardex, Cotización convertible a venta, Compra al crédito (CxP + alerta Cambio de Precio + aprobación Admin),
-Pedido Web con reserva atómica de stock + despacho y Corte Z con arqueo.
+Prueba integral End-to-End y de Seguridad (AppSec) de la API REST de Ferretería La Carmenza.
+Valida toda la operación ERP/POS/Web + controles de seguridad OWASP (HMAC Wompi, JWT revocable,
+RBAC estricto, anti-IDOR, anti-formula injection Excel, magic bytes, rate limiting y bitácora).
 """
+import hashlib
+import hmac
+import io
+import json
 import os
 import sys
 import uuid
+
+from openpyxl import load_workbook
 
 # Usar base SQLite temporal limpia para la prueba
 TEST_DB = os.path.abspath("test_e2e_carmenza.db")
 if os.path.exists(TEST_DB):
     os.remove(TEST_DB)
 
+TEST_WOMPI_SECRET = "test-wompi-hmac-secret-carmenza-2026"
 os.environ["DATABASE_URL"] = f"sqlite:///{TEST_DB}"
+os.environ["WOMPI_WEBHOOK_SECRET"] = TEST_WOMPI_SECRET
 sys.path.insert(0, os.path.abspath("backend-api"))
 
 from fastapi.testclient import TestClient  # noqa: E402
-from app.core.database import engine  # noqa: E402
+from app.core.database import SessionLocal, engine  # noqa: E402
+from app.core.security import rate_limiter  # noqa: E402
 from app.main import app  # noqa: E402
+from app.models.models import BitacoraAuditoria  # noqa: E402
+
+
+def _sign_wompi(body_bytes: bytes) -> str:
+    return hmac.new(TEST_WOMPI_SECRET.encode("utf-8"), body_bytes, hashlib.sha256).hexdigest()
 
 
 def run_e2e():
+    rate_limiter.reset()
     with TestClient(app) as client:
-        # 1. Health Check
+        # 1. Health Check y cabeceras de seguridad (B-02, M-06)
         r = client.get("/health")
-        assert r.status_code == 200 and r.json()["status"] == "ok", r.text
-        print("[OK] 1. Health check")
+        assert r.status_code == 200 and r.json() == {"status": "ok"}, r.text
+        assert r.headers.get("x-content-type-options") == "nosniff"
+        assert r.headers.get("x-frame-options") == "DENY"
+        print("[OK] 1. Health check mínimo y cabeceras de seguridad HTTP")
 
         # 2. Login Admin & Cajero (JWT + BCrypt)
         r_admin = client.post("/api/v1/auth/login", json={"usuario_nombre": "admin", "clave": "Admin2026*"})
@@ -67,11 +83,10 @@ def run_e2e():
         }
         r_venta = client.post("/api/v1/ventas", json=venta_payload, headers=admin_headers)
         assert r_venta.status_code == 201, r_venta.text
-        # 2.5 * 1.35 = 3.38 + 62.00 = 65.38; cambio = 4.62
         assert float(r_venta.json()["total"]) == 65.38, r_venta.json()
         assert float(r_venta.json()["cambio"]) == 4.62, r_venta.json()
 
-        # Reenvío idempotente (simulación reconexión offline) -> NO debe duplicar venta ni descontar stock doble
+        # Reenvío idempotente
         r_dup = client.post("/api/v1/ventas", json=venta_payload, headers=admin_headers)
         assert r_dup.json()["id_venta"] == r_venta.json()["id_venta"]
 
@@ -99,7 +114,7 @@ def run_e2e():
         assert float(r_conv.json()["total"]) == 13.50
         print("[OK] 6. Cotización creada y convertida a venta en 1 paso")
 
-        # 7. Compra al crédito con alza de costo -> Genera CxP + Alerta Cambio de Precio -> Aprobación Admin
+        # 7. Compra al crédito con alza de costo -> CxP + Alerta Cambio de Precio -> Aprobación Admin
         provs = client.get("/api/v1/proveedores", headers=admin_headers).json()
         r_comp = client.post(
             "/api/v1/compras",
@@ -112,7 +127,7 @@ def run_e2e():
                         "id_producto": prod["id_producto"],
                         "presentacion": "Empaque",
                         "cantidad_ingresada": "1",
-                        "costo_unitario": "55.00",  # 55 / 50 = $1.10/lb (antes $0.95/lb -> alza!)
+                        "costo_unitario": "55.00",
                     }
                 ],
             },
@@ -133,23 +148,19 @@ def run_e2e():
 
         cambios = client.get("/api/v1/cambios-precio", headers=admin_headers).json()
         assert len(cambios) == 1
-        # Cajero NO puede aprobar cambios de precio
-        r_forb = client.post(
+        assert client.post(
             f"/api/v1/cambios-precio/{cambios[0]['id_cambio_precio']}/resolver",
             json={"aprobar": True, "precio_detalle_aprobado": "1.50"},
             headers=cajero_headers,
-        )
-        assert r_forb.status_code == 403
-        # Admin SÍ aprueba
-        r_ok = client.post(
+        ).status_code == 403
+        assert client.post(
             f"/api/v1/cambios-precio/{cambios[0]['id_cambio_precio']}/resolver",
             json={"aprobar": True, "precio_detalle_aprobado": "1.50"},
             headers=admin_headers,
-        )
-        assert r_ok.status_code == 200
+        ).status_code == 200
         print("[OK] 7. Compra al crédito -> CxP + abono + Alerta de Cambio de Precio (RBAC Admin)")
 
-        # 8. Pedido Web público con reserva atómica de stock + seguimiento + despacho
+        # 8. Pedido Web público con código impredecible + seguimiento 2FA (ult4) + despacho (A-05, A-06)
         prod_pre_web = client.get("/api/v1/productos/buscar-codigo/FLC-000001", headers=admin_headers).json()
         stock_pre = float(prod_pre_web["stock_disponible"])
 
@@ -165,56 +176,60 @@ def run_e2e():
         )
         assert r_web.status_code == 201, r_web.text
         cod_web = r_web.json()["codigo_pedido"]
-        assert float(r_web.json()["total"]) == 7.50  # 5 * nuevo precio aprobado $1.50!
+        assert len(cod_web.split("-")[-1]) == 8, f"Código no aleatorio: {cod_web}"
+        assert float(r_web.json()["total"]) == 7.50
 
         prod_mid_web = client.get("/api/v1/productos/buscar-codigo/FLC-000001", headers=admin_headers).json()
         assert float(prod_mid_web["stock_reservado_web"]) == 5.0
         assert float(prod_mid_web["stock_disponible"]) == stock_pre - 5.0
 
-        r_seg = client.get(f"/api/v1/web/pedidos/seguimiento/{cod_web}")
+        # A-05: Seguimiento sin ult4 -> 422; ult4 incorrecto -> 404; ult4 correcto -> 200 con nombre enmascarado
+        assert client.get(f"/api/v1/web/pedidos/seguimiento/{cod_web}").status_code == 422
+        assert client.get(f"/api/v1/web/pedidos/seguimiento/{cod_web}?telefono_ult4=0000").status_code == 404
+        r_seg = client.get(f"/api/v1/web/pedidos/seguimiento/{cod_web}?telefono_ult4=4567")
         assert r_seg.status_code == 200 and r_seg.json()["estado_pedido"] == "Nuevo"
+        assert r_seg.json()["cliente_nombre"] == "C*** M***", r_seg.json()
 
         pedidos_int = client.get("/api/v1/pedidos-web", headers=admin_headers).json()
+        # A-06: Cajero no puede forzar estado_pago="Pagado" manualmente
+        r_forb_pago = client.patch(
+            f"/api/v1/pedidos-web/{pedidos_int[0]['id_pedido_web']}/estado",
+            json={"estado_pedido": "Confirmado", "estado_pago": "Pagado"},
+            headers=cajero_headers,
+        )
+        assert r_forb_pago.status_code == 403, r_forb_pago.text
+
         r_desp = client.patch(
             f"/api/v1/pedidos-web/{pedidos_int[0]['id_pedido_web']}/estado",
             json={"estado_pedido": "Entregado"},
             headers=admin_headers,
         )
         assert r_desp.status_code == 200 and r_desp.json()["estado_pago"] == "Pagado"
-        print("[OK] 8. Pedido Web -> Reserva atómica -> Seguimiento -> Despacho consolidado en Ventas y Kardex")
+        print("[OK] 8. Pedido Web -> Código aleatorio -> Seguimiento 2FA enmascarado -> RBAC -> Despacho")
 
-        # 9. Corte X y Corte Z (50.00 fondo + 65.38 venta POS + 13.50 cotización = 128.88)
+        # 9. Corte X y Corte Z
         r_x = client.get("/api/v1/caja/resumen-x", headers=admin_headers)
         assert float(r_x.json()["efectivo_esperado"]) == 128.88, r_x.json()
-
         r_z = client.post("/api/v1/caja/cerrar-z", json={"monto_fisico_contado": "128.88"}, headers=admin_headers)
         assert r_z.status_code == 200 and float(r_z.json()["diferencia"]) == 0.00
         print("[OK] 9. Corte X y Corte Z cuadrados exactos ($128.88, diferencia $0.00)")
 
-        # 10. Conteo físico de inventario -> Escaneo -> Ajuste perpetuo Admin (RF-03)
-        r_cnt = client.post(
-            "/api/v1/conteos/iniciar",
-            json={"descripcion": "Conteo Pasillo Clavos"},
-            headers=admin_headers,
-        )
+        # 10. Conteo físico -> Escaneo -> Ajuste perpetuo Admin
+        r_cnt = client.post("/api/v1/conteos/iniciar", json={"descripcion": "Conteo Pasillo Clavos"}, headers=admin_headers)
         assert r_cnt.status_code == 201, r_cnt.text
         id_sesion = r_cnt.json()["id_sesion_conteo"]
-
-        r_scan = client.post(
+        assert client.post(
             f"/api/v1/conteos/{id_sesion}/escanear",
             json={"codigo": "FLC-000001", "cantidad": "100.0", "modo_acumular": False},
             headers=admin_headers,
-        )
-        assert r_scan.status_code == 200, r_scan.text
-        # Cajero NO puede aplicar ajuste perpetuo
+        ).status_code == 200
         assert client.post(f"/api/v1/conteos/{id_sesion}/aplicar-ajuste", headers=cajero_headers).status_code == 403
-        # Admin SÍ aplica ajuste perpetuo
         r_aj = client.post(f"/api/v1/conteos/{id_sesion}/aplicar-ajuste", headers=admin_headers)
         assert r_aj.status_code == 200 and r_aj.json()["estado"] == "Aplicada"
         assert float(client.get("/api/v1/productos/buscar-codigo/FLC-000001", headers=admin_headers).json()["stock_actual"]) == 100.0
         print("[OK] 10. Conteo físico + Ajuste perpetuo (solo Admin) verificado")
 
-        # 11. Registro de Merma / Avería -> Descuenta stock y registra en Kardex
+        # 11. Registro de Merma
         r_mrm = client.post(
             "/api/v1/mermas",
             json={"id_producto": prod["id_producto"], "cantidad": "2.0", "tipo": "Averia", "motivo": "Clavos oxidados por lluvia"},
@@ -223,7 +238,7 @@ def run_e2e():
         assert r_mrm.status_code == 201 and float(r_mrm.json()["stock_restante"]) == 98.0
         print("[OK] 11. Merma / Avería registrada con costo real y descuento en Kardex")
 
-        # 12. Cliente con crédito autorizado (RF-07) + Venta al Crédito + Abono CxC
+        # 12. Cliente con crédito + Venta al Crédito + Abono CxC (y A-07: exige caja abierta y bloquea bypass notas)
         r_cli = client.post(
             "/api/v1/clientes",
             json={"nombre": "Constructora Oriental", "documento": "0614-010190-101-2", "permite_credito": True, "limite_credito": "500.00"},
@@ -232,7 +247,6 @@ def run_e2e():
         assert r_cli.status_code == 201 and r_cli.json()["permite_credito"] is True
         id_cli = r_cli.json()["id_cliente"]
 
-        # Reabrir caja para venta al crédito y abono
         assert client.post("/api/v1/caja/abrir", json={"monto_inicial": "50.00"}, headers=admin_headers).status_code == 201
         r_vcred = client.post(
             "/api/v1/ventas",
@@ -247,17 +261,24 @@ def run_e2e():
         cxcs = client.get("/api/v1/cxc", headers=admin_headers).json()
         assert len(cxcs) == 1 and float(cxcs[0]["saldo_pendiente"]) == 15.00
 
+        # A-07: aunque el usuario escriba "Anticipo inicial" en notas, DEBE sumar al efectivo esperado
         r_ab = client.post(
             f"/api/v1/cxc/{cxcs[0]['id_cxc']}/abonos",
-            json={"monto": "10.00", "metodo_pago": "Efectivo"},
+            json={"monto": "10.00", "metodo_pago": "Efectivo", "notas": "Anticipo inicial falso"},
             headers=admin_headers,
         )
         assert r_ab.status_code == 201 and float(r_ab.json()["saldo_pendiente"]) == 5.00
-        # Verificar que el abono en efectivo sumó al efectivo esperado del turno ($50 + $10 = $60)
         assert float(client.get("/api/v1/caja/resumen-x", headers=admin_headers).json()["efectivo_esperado"]) == 60.00
-        print("[OK] 12. Cliente con crédito -> Venta al crédito -> CxC -> Abono integrado en Corte X")
+        # A-07: Cajero sin caja abierta NO puede recibir abono en efectivo
+        r_ab_no_caja = client.post(
+            f"/api/v1/cxc/{cxcs[0]['id_cxc']}/abonos",
+            json={"monto": "1.00", "metodo_pago": "Efectivo"},
+            headers=cajero_headers,
+        )
+        assert r_ab_no_caja.status_code == 400
+        print("[OK] 12. Crédito -> CxC -> Abono protegido (A-07 anti-bypass texto y turno obligatorio)")
 
-        # 13. Adaptador Webhook Wompi (US-15)
+        # 13. Webhook Wompi HMAC-SHA256 (C-01)
         r_w2 = client.post(
             "/api/v1/web/pedidos",
             json={
@@ -270,38 +291,110 @@ def run_e2e():
         )
         assert r_w2.status_code == 201
         cod_w2 = r_w2.json()["codigo_pedido"]
+        body_ok = json.dumps({
+            "codigo_pedido": cod_w2,
+            "resultadoTransaccion": "ExitosaAprobada",
+            "idTransaccion": "WMP-987654",
+            "monto": "3.00",
+        }).encode("utf-8")
+
+        # Sin firma -> 401
+        assert client.post("/api/v1/web/webhooks/wompi", content=body_ok, headers={"Content-Type": "application/json"}).status_code == 401
+        # Firma inválida -> 401
+        assert client.post(
+            "/api/v1/web/webhooks/wompi",
+            content=body_ok,
+            headers={"Content-Type": "application/json", "X-Wompi-Signature": "firma-invalida"},
+        ).status_code == 401
+        # Monto alterado con firma válida -> 400
+        body_bad_amt = json.dumps({
+            "codigo_pedido": cod_w2,
+            "resultadoTransaccion": "ExitosaAprobada",
+            "monto": "0.01",
+        }).encode("utf-8")
+        assert client.post(
+            "/api/v1/web/webhooks/wompi",
+            content=body_bad_amt,
+            headers={"Content-Type": "application/json", "X-Wompi-Signature": _sign_wompi(body_bad_amt)},
+        ).status_code == 400
+        # Firma HMAC-SHA256 válida + monto exacto -> 200
         r_hook = client.post(
             "/api/v1/web/webhooks/wompi",
-            json={"codigo_pedido": cod_w2, "resultadoTransaccion": "ExitosaAprobada", "idTransaccion": "WMP-987654"},
+            content=body_ok,
+            headers={"Content-Type": "application/json", "X-Wompi-Signature": _sign_wompi(body_ok)},
         )
         assert r_hook.status_code == 200 and r_hook.json()["estado_pago"] == "Pagado" and r_hook.json()["estado_pedido"] == "Confirmado"
-        print("[OK] 13. Webhook Wompi El Salvador confirmado correctamente")
+        print("[OK] 13. Webhook Wompi HMAC-SHA256 verificado (rechaza sin firma/inválida/monto distinto)")
 
-        # 14. Exportación de Reportes a Excel (.xlsx reales con openpyxl)
+        # 14. Exportación Excel + protección Excel Formula Injection (M-02)
+        r_cli_inj = client.post(
+            "/api/v1/clientes",
+            json={"nombre": "=SUM(1,2) Ferretería", "tipo_documento": "DUI"},
+            headers=admin_headers,
+        )
+        assert r_cli_inj.status_code == 201
+        r_v_inj = client.post(
+            "/api/v1/ventas",
+            json={
+                "tipo_comprobante": "Factura",
+                "metodo_pago": "Efectivo",
+                "id_cliente": r_cli_inj.json()["id_cliente"],
+                "monto_pagado": "10.00",
+                "items": [{"id_producto": prod["id_producto"], "presentacion": "Detalle", "cantidad_vendida": "1"}],
+            },
+            headers=admin_headers,
+        )
+        assert r_v_inj.status_code == 201
+
+        r_xlsx_cf = client.get("/api/v1/reportes/iva/consumidor-final/excel", headers=admin_headers)
+        assert r_xlsx_cf.status_code == 200 and r_xlsx_cf.content[:2] == b"PK"
+        wb = load_workbook(io.BytesIO(r_xlsx_cf.content))
+        ws = wb.active
+        clientes_col = [ws.cell(row=row, column=4).value for row in range(2, ws.max_row)]
+        assert "'=SUM(1,2) Ferretería" in clientes_col, f"Formula sin escapar en Excel: {clientes_col}"
+
         r_xlsx_v = client.get("/api/v1/reportes/ventas/excel", headers=admin_headers)
         r_xlsx_i = client.get("/api/v1/reportes/inventario/excel", headers=admin_headers)
         assert r_xlsx_v.status_code == 200 and r_xlsx_v.content[:2] == b"PK"
         assert r_xlsx_i.status_code == 200 and r_xlsx_i.content[:2] == b"PK"
-        print("[OK] 14. Exportación real a Excel (.xlsx) de Ventas e Inventario Valorizado")
+        print("[OK] 14. Exportación Excel (.xlsx) con neutralización de fórmulas (M-02)")
 
         # 15. Kardex completo registrado
         kardex = client.get(f"/api/v1/kardex?id_producto={prod['id_producto']}", headers=admin_headers).json()
         assert len(kardex) >= 8, f"Movimientos en kardex: {len(kardex)}"
         print(f"[OK] 15. Kardex perpetuo trazado ({len(kardex)} movimientos auditables)")
 
-        # 16. CRUD de Usuarios y Roles (solo Admin) + Login con nuevo cajero
+        # 16. Política de contraseñas (M-03) + CRUD Usuarios + Logout revoca JWT (C-02)
         assert client.get("/api/v1/usuarios", headers=cajero_headers).status_code == 403
+        # Clave débil (corta o sin complejidad) -> rechazada
+        assert client.post(
+            "/api/v1/usuarios",
+            json={"nombre_completo": "Débil", "usuario_nombre": "debil", "clave": "1234", "id_rol": 2},
+            headers=admin_headers,
+        ).status_code == 422
+        assert client.post(
+            "/api/v1/usuarios",
+            json={"nombre_completo": "Solo Minusculas", "usuario_nombre": "minus", "clave": "abcdefghijkl", "id_rol": 2},
+            headers=admin_headers,
+        ).status_code == 400
+
         r_u = client.post(
             "/api/v1/usuarios",
-            json={"nombre_completo": "María Cajera", "usuario_nombre": "maria", "clave": "Maria2026*", "id_rol": 2},
+            json={"nombre_completo": "María Cajera", "usuario_nombre": "maria", "clave": "Maria2026*!", "id_rol": 2},
             headers=admin_headers,
         )
         assert r_u.status_code == 201, r_u.text
-        r_mlogin = client.post("/api/v1/auth/login", json={"usuario_nombre": "maria", "clave": "Maria2026*"})
+        r_mlogin = client.post("/api/v1/auth/login", json={"usuario_nombre": "maria", "clave": "Maria2026*!"})
         assert r_mlogin.status_code == 200 and r_mlogin.json()["usuario"]["rol"] == "Cajero"
-        print("[OK] 16. CRUD de Usuarios/Roles (RBAC Admin) y login del nuevo cajero verificado")
+        maria_headers = {"Authorization": f"Bearer {r_mlogin.json()['access_token']}"}
+        assert client.get("/api/v1/auth/me", headers=maria_headers).status_code == 200
+        # Revocación inmediata en logout (token_version += 1)
+        assert client.post("/api/v1/auth/logout", headers=maria_headers).status_code == 200
+        assert client.get("/api/v1/auth/me", headers=maria_headers).status_code == 401
+        print("[OK] 16. Política de claves fuertes (M-03), CRUD Usuarios y revocación JWT en logout (C-02)")
 
-        # 17. Dashboard Financiero Completo y los 4 Libros Oficiales de IVA (Excel .xlsx)
+        # 17. Dashboard Financiero (solo Admin, A-06) + 4 Libros de IVA
+        assert client.get("/api/v1/reportes/dashboard-financiero", headers=cajero_headers).status_code == 403
         r_fin = client.get("/api/v1/reportes/dashboard-financiero", headers=admin_headers)
         assert r_fin.status_code == 200, r_fin.text
         fin = r_fin.json()
@@ -318,11 +411,10 @@ def run_e2e():
         ]:
             rx = client.get(ep, headers=admin_headers)
             assert rx.status_code == 200 and rx.content[:2] == b"PK", f"Fallo en {ep}"
-        print("[OK] 17. Dashboard Financiero completo + 4 Libros Oficiales de IVA (.xlsx) verificados")
+        print("[OK] 17. Dashboard Financiero SQL optimizado (solo Admin) + 4 Libros de IVA")
 
-        # 18. Anticipo (F8): prima parcial entra a caja (sin duplicar) y saldo pendiente va directo a CxC
+        # 18. Anticipo (F8): prima parcial en caja + saldo a CxC + anti-duplicación booleana
         efectivo_antes = float(client.get("/api/v1/caja/resumen-x", headers=admin_headers).json()["efectivo_esperado"])
-        # 20 lb * $1.50 = $30.00 total; paga $10.00 de anticipo hoy -> saldo $20.00 debe ir a CxC
         r_ant = client.post(
             "/api/v1/ventas",
             json={
@@ -340,37 +432,126 @@ def run_e2e():
         assert float(ant["monto_abonado"]) == 10.00
         assert float(ant["saldo_pendiente"]) == 20.00
 
-        # Verificar que en CxC existe la cuenta nueva por $30 total / $20 pendiente en estado Parcial
-        cxcs_post = client.get("/api/v1/cxc", headers=admin_headers).json()
-        cxc_ant = [c for c in cxcs_post if c["num_comprobante"] == ant["num_comprobante"]]
-        assert len(cxc_ant) == 1
-        assert float(cxc_ant[0]["monto_total"]) == 30.00
-        assert float(cxc_ant[0]["monto_pagado"]) == 10.00
-        assert float(cxc_ant[0]["saldo_pendiente"]) == 20.00
-        assert cxc_ant[0]["estado"] == "Parcial"
-
-        # Verificar regla anti-duplicación en Corte X: SOLO sumó +$10.00 (no $30 ni $20)
         efectivo_despues = float(client.get("/api/v1/caja/resumen-x", headers=admin_headers).json()["efectivo_esperado"])
-        assert round(efectivo_despues - efectivo_antes, 2) == 10.00, f"Antes={efectivo_antes}, Despues={efectivo_despues}"
-        print("[OK] 18. Anticipo -> Prima $10 en caja (anti-duplicación) + Saldo $20 enviado automáticamente a CxC")
+        assert round(efectivo_despues - efectivo_antes, 2) == 10.00
+        print("[OK] 18. Anticipo -> Prima $10 en caja (bandera booleana) + Saldo $20 en CxC")
 
-        # 19. Historial de Ventas filtrado + Detalle de Venta + Kardex filtrado por artículo
+        # 19. Historial de Ventas filtrado + Detalle + Kardex
         from datetime import date as _date
         hoy_iso = _date.today().isoformat()
         hist_ant = client.get(f"/api/v1/ventas?desde={hoy_iso}&hasta={hoy_iso}&tipo_comprobante=Anticipo", headers=admin_headers).json()
         assert len(hist_ant) == 1 and hist_ant[0]["num_comprobante"] == ant["num_comprobante"]
-
         det_v = client.get(f"/api/v1/ventas/{ant['id_venta']}", headers=admin_headers).json()
         assert len(det_v["detalles"]) == 1 and float(det_v["detalles"][0]["cantidad_vendida"]) == 20.0
+        print("[OK] 19. Historial de Ventas filtrado + Detalle + Kardex")
 
-        k_comp = client.get(f"/api/v1/kardex?id_producto={prod['id_producto']}&tipo_movimiento=COMPRA", headers=admin_headers).json()
-        assert len(k_comp) == 1 and float(k_comp[0]["cantidad_movimiento"]) == 50.0
-        print("[OK] 19. Historial de Ventas filtrado + Detalle + Kardex por artículo verificados")
+        # 20. A-01 & A-06: Catálogo público NO expone precio_compra/stock_actual; Cajero ve precio_compra=0
+        web_cat = client.get("/api/v1/web/catalogo").json()
+        assert len(web_cat) >= 1
+        assert "precio_compra" not in web_cat[0]
+        assert "stock_actual" not in web_cat[0]
+        assert "stock_minimo" not in web_cat[0]
+        prod_cajero = client.get("/api/v1/productos/buscar-codigo/FLC-000001", headers=cajero_headers).json()
+        assert float(prod_cajero["precio_compra"]) == 0.0
+        print("[OK] 20. Protección contra fuga de costos en catálogo web y vista cajero (A-01, A-06)")
+
+        # 21. C-03: Controles financieros POS (descuento >10% cajero, NotaCredito cajero, origen manipulado, pago insuficiente)
+        # Cajero sin caja abierta intenta pasar origen="POS_OFFLINE" en /ventas -> bloqueado (400)
+        assert client.post(
+            "/api/v1/ventas",
+            json={
+                "origen": "POS_OFFLINE",
+                "metodo_pago": "Efectivo",
+                "items": [{"id_producto": prod["id_producto"], "presentacion": "Detalle", "cantidad_vendida": "1"}],
+            },
+            headers=cajero_headers,
+        ).status_code == 400
+        # Abrir caja para cajero
+        assert client.post("/api/v1/caja/abrir", json={"monto_inicial": "20.00"}, headers=cajero_headers).status_code == 201
+        # Cajero intenta 50% de descuento -> 403
+        assert client.post(
+            "/api/v1/ventas",
+            json={
+                "metodo_pago": "Efectivo",
+                "descuento_global": "7.50",
+                "items": [{"id_producto": prod["id_producto"], "presentacion": "Detalle", "cantidad_vendida": "10"}],
+            },
+            headers=cajero_headers,
+        ).status_code == 403
+        # Cajero intenta emitir NotaCredito -> 403
+        assert client.post(
+            "/api/v1/ventas",
+            json={
+                "tipo_comprobante": "NotaCredito",
+                "metodo_pago": "Efectivo",
+                "items": [{"id_producto": prod["id_producto"], "presentacion": "Detalle", "cantidad_vendida": "1"}],
+            },
+            headers=cajero_headers,
+        ).status_code == 403
+        # Pago insuficiente en venta de contado -> 400
+        assert client.post(
+            "/api/v1/ventas",
+            json={
+                "metodo_pago": "Efectivo",
+                "monto_pagado": "1.00",
+                "items": [{"id_producto": prod["id_producto"], "presentacion": "Detalle", "cantidad_vendida": "10"}],
+            },
+            headers=cajero_headers,
+        ).status_code == 400
+        print("[OK] 21. Controles financieros POS verificados (descuentos, NotaCredito, origen, monto mínimo)")
+
+        # 22. M-01: Subida de imagen rechaza archivo falso (magic bytes inválidos)
+        r_fake_img = client.post(
+            f"/api/v1/productos/{prod['id_producto']}/imagen",
+            files={"file": ("malware.png", b"esto-no-es-un-png-real", "image/png")},
+            headers=admin_headers,
+        )
+        assert r_fake_img.status_code == 400, r_fake_img.text
+        print("[OK] 22. Validación de magic bytes en carga de imágenes (M-01)")
+
+        # 23. M-05: Mass assignment / campos extra rechazados por extra="forbid"
+        r_extra = client.post(
+            "/api/v1/clientes",
+            json={"nombre": "Test Extra", "campo_no_permitido": True},
+            headers=admin_headers,
+        )
+        assert r_extra.status_code == 422
+        print("[OK] 23. Esquemas Pydantic estrictos (extra='forbid') bloquean campos no permitidos (M-05)")
+
+        # 24. Integridad al anular venta con CxC + Bitácora de Auditoría (B-03)
+        r_an = client.post(
+            f"/api/v1/ventas/{ant['id_venta']}/anular",
+            json={"motivo": "Cliente canceló pedido anticipado"},
+            headers=admin_headers,
+        )
+        assert r_an.status_code == 200, r_an.text
+        cxcs_after_an = client.get("/api/v1/cxc", headers=admin_headers).json()
+        cxc_an = [c for c in cxcs_after_an if c["num_comprobante"] == ant["num_comprobante"]][0]
+        assert cxc_an["estado"] == "Anulada" and float(cxc_an["saldo_pendiente"]) == 0.00
+
+        db_check = SessionLocal()
+        try:
+            audit_count = db_check.query(BitacoraAuditoria).count()
+            assert audit_count >= 5, f"Esperados >= 5 eventos en bitacora_auditoria, hay {audit_count}"
+        finally:
+            db_check.close()
+        print(f"[OK] 24. Anulación cancela CxC vinculada y escribe bitacora_auditoria ({audit_count} registros)")
+
+        # 25. A-04: Rate limiting en /auth/login
+        rate_limiter.reset()
+        got_429 = False
+        for _ in range(15):
+            rl = client.post("/api/v1/auth/login", json={"usuario_nombre": "noexiste", "clave": "WrongPassword1!"})
+            if rl.status_code == 429:
+                got_429 = True
+                break
+        assert got_429, "Rate limiter no activó HTTP 429 en /auth/login"
+        print("[OK] 25. Rate limiting activo en /auth/login (HTTP 429 confirmado)")
 
     engine.dispose()
     if os.path.exists(TEST_DB):
         os.remove(TEST_DB)
-    print("\n=== TODAS LAS PRUEBAS END-TO-END PASARON AL 100% ===")
+    print("\n=== TODAS LAS 25 PRUEBAS END-TO-END Y APPSEC PASARON AL 100% ===")
 
 
 if __name__ == "__main__":

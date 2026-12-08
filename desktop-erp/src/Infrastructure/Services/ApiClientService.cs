@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -7,12 +8,25 @@ using FerreteriaLaCarmenza.Infrastructure.Offline;
 
 namespace FerreteriaLaCarmenza.Infrastructure.Services;
 
-public sealed class ApiClientService
+public sealed class ApiClientService : IDisposable
 {
     private readonly HttpClient _http;
     private readonly OfflineSyncDatabase _offlineDb;
+    private string _baseUrl = "https://infinity-erp-kohl.vercel.app";
 
-    public string BaseUrl { get; set; } = "https://infinity-erp-kohl.vercel.app";
+    public string BaseUrl
+    {
+        get => _baseUrl;
+        set
+        {
+            var candidate = (value ?? string.Empty).Trim().TrimEnd('/');
+            if (IsValidServerUrl(candidate))
+            {
+                _baseUrl = candidate;
+            }
+        }
+    }
+
     public string? AccessToken { get; private set; }
     public UsuarioDto? CurrentUser { get; private set; }
     public bool IsOnline { get; private set; } = true;
@@ -26,8 +40,60 @@ public sealed class ApiClientService
 
     public bool IsAuthenticated => !string.IsNullOrWhiteSpace(AccessToken) && CurrentUser is not null;
 
+    /// <summary>
+    /// M-07: Exige HTTPS para cualquier servidor remoto; permite HTTP únicamente en loopback local.
+    /// </summary>
+    public static bool IsValidServerUrl(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)) return false;
+        if (uri.Scheme == Uri.UriSchemeHttps) return true;
+        if (uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback) return true;
+        return false;
+    }
+
+    private async Task<string> ExtractErrorAsync(HttpResponseMessage resp, string fallback = "Operación rechazada por el servidor.")
+    {
+        if (resp.StatusCode == HttpStatusCode.Unauthorized)
+        {
+            ClearSessionLocal();
+            return "Tu sesión expiró o fue revocada. Inicia sesión nuevamente.";
+        }
+        try
+        {
+            var raw = await resp.Content.ReadAsStringAsync();
+            if (string.IsNullOrWhiteSpace(raw)) return fallback;
+            using var doc = JsonDocument.Parse(raw);
+            if (doc.RootElement.TryGetProperty("detail", out var det))
+            {
+                if (det.ValueKind == JsonValueKind.String)
+                    return det.GetString() ?? fallback;
+                if (det.ValueKind == JsonValueKind.Array && det.GetArrayLength() > 0)
+                {
+                    var first = det[0];
+                    if (first.TryGetProperty("msg", out var msg))
+                        return msg.GetString() ?? fallback;
+                }
+            }
+        }
+        catch
+        {
+            // No exponer HTML ni trazas crudas al usuario
+        }
+        return $"{fallback} (HTTP {(int)resp.StatusCode})";
+    }
+
+    private void ClearSessionLocal()
+    {
+        AccessToken = null;
+        CurrentUser = null;
+        _http.DefaultRequestHeaders.Authorization = null;
+    }
+
     public async Task<(bool Ok, string Error)> LoginAsync(string usuario, string clave)
     {
+        if (!IsValidServerUrl(BaseUrl))
+            return (false, "Dirección de servidor inválida. Solo se permite HTTPS (o localhost en desarrollo).");
+
         try
         {
             var resp = await _http.PostAsJsonAsync($"{BaseUrl}/api/v1/auth/login", new LoginRequestDto
@@ -38,6 +104,8 @@ public sealed class ApiClientService
 
             if (!resp.IsSuccessStatusCode)
             {
+                if (resp.StatusCode == HttpStatusCode.TooManyRequests)
+                    return (false, "Demasiados intentos de inicio de sesión. Espera un minuto.");
                 return (false, "Usuario o contraseña incorrectos.");
             }
 
@@ -49,22 +117,38 @@ public sealed class ApiClientService
             _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", AccessToken);
             IsOnline = true;
 
-            // Refresca espejo local en segundo plano para soporte offline
             _ = SincronizarCatalogoLocalAsync();
             return (true, string.Empty);
         }
-        catch (Exception ex)
+        catch
         {
             IsOnline = false;
-            return (false, $"No se pudo conectar con la API ({BaseUrl}): {ex.Message}");
+            return (false, "No se pudo conectar con el servidor. Verifica tu conexión a Internet.");
         }
     }
 
     public void Logout()
     {
-        AccessToken = null;
-        CurrentUser = null;
-        _http.DefaultRequestHeaders.Authorization = null;
+        ClearSessionLocal();
+    }
+
+    public async Task LogoutAsync()
+    {
+        try
+        {
+            if (IsAuthenticated)
+            {
+                await _http.PostAsync($"{BaseUrl}/api/v1/auth/logout", null);
+            }
+        }
+        catch
+        {
+            // Si está sin red igual limpiamos la sesión local
+        }
+        finally
+        {
+            ClearSessionLocal();
+        }
     }
 
     public async Task SincronizarCatalogoLocalAsync()
@@ -74,7 +158,8 @@ public sealed class ApiClientService
             var productos = await _http.GetFromJsonAsync<List<ProductoDto>>($"{BaseUrl}/api/v1/productos");
             if (productos is not null)
             {
-                _offlineDb.GuardarEspejoCatalogo(productos);
+                var incluirCosto = string.Equals(CurrentUser?.Rol, "Admin", StringComparison.OrdinalIgnoreCase);
+                _offlineDb.GuardarEspejoCatalogo(productos, incluirCosto);
                 IsOnline = true;
             }
         }
@@ -90,7 +175,10 @@ public sealed class ApiClientService
         {
             var query = $"{BaseUrl}/api/v1/productos?stock_bajo={stockBajo.ToString().ToLowerInvariant()}";
             if (!string.IsNullOrWhiteSpace(q)) query += $"&q={Uri.EscapeDataString(q)}";
-            var data = await _http.GetFromJsonAsync<List<ProductoDto>>(query) ?? new();
+            var resp = await _http.GetAsync(query);
+            if (resp.StatusCode == HttpStatusCode.Unauthorized) { ClearSessionLocal(); return new(); }
+            resp.EnsureSuccessStatusCode();
+            var data = await resp.Content.ReadFromJsonAsync<List<ProductoDto>>() ?? new();
             IsOnline = true;
             return data;
         }
@@ -106,6 +194,7 @@ public sealed class ApiClientService
         try
         {
             var resp = await _http.GetAsync($"{BaseUrl}/api/v1/productos/buscar-codigo/{Uri.EscapeDataString(codigo.Trim())}");
+            if (resp.StatusCode == HttpStatusCode.Unauthorized) { ClearSessionLocal(); return null; }
             IsOnline = true;
             if (!resp.IsSuccessStatusCode) return null;
             return await resp.Content.ReadFromJsonAsync<ProductoDto>();
@@ -124,7 +213,10 @@ public sealed class ApiClientService
     {
         try
         {
-            var dto = await _http.GetFromJsonAsync<DashboardKpisDto>($"{BaseUrl}/api/v1/reportes/dashboard") ?? new();
+            var resp = await _http.GetAsync($"{BaseUrl}/api/v1/reportes/dashboard");
+            if (resp.StatusCode == HttpStatusCode.Unauthorized) { ClearSessionLocal(); return new(); }
+            if (!resp.IsSuccessStatusCode) return new();
+            var dto = await resp.Content.ReadFromJsonAsync<DashboardKpisDto>() ?? new();
             IsOnline = true;
             return dto;
         }
@@ -140,7 +232,10 @@ public sealed class ApiClientService
         try
         {
             var url = $"{BaseUrl}/api/v1/reportes/dashboard-financiero?desde={desde:yyyy-MM-dd}&hasta={hasta:yyyy-MM-dd}";
-            var dto = await _http.GetFromJsonAsync<DashboardFinancieroDto>(url) ?? new();
+            var resp = await _http.GetAsync(url);
+            if (resp.StatusCode == HttpStatusCode.Unauthorized) { ClearSessionLocal(); return new(); }
+            if (!resp.IsSuccessStatusCode) return new();
+            var dto = await resp.Content.ReadFromJsonAsync<DashboardFinancieroDto>() ?? new();
             IsOnline = true;
             return dto;
         }
@@ -155,7 +250,10 @@ public sealed class ApiClientService
     {
         try
         {
-            var dto = await _http.GetFromJsonAsync<CajaActivaResponseDto>($"{BaseUrl}/api/v1/caja/activa") ?? new();
+            var resp = await _http.GetAsync($"{BaseUrl}/api/v1/caja/activa");
+            if (resp.StatusCode == HttpStatusCode.Unauthorized) { ClearSessionLocal(); return new() { Activa = false }; }
+            if (!resp.IsSuccessStatusCode) return new() { Activa = false };
+            var dto = await resp.Content.ReadFromJsonAsync<CajaActivaResponseDto>() ?? new();
             IsOnline = true;
             return dto;
         }
@@ -171,11 +269,11 @@ public sealed class ApiClientService
         try
         {
             var resp = await _http.PostAsJsonAsync($"{BaseUrl}/api/v1/caja/abrir", new { monto_inicial = montoInicial });
-            return resp.IsSuccessStatusCode ? (true, "Turno de caja abierto.") : (false, await resp.Content.ReadAsStringAsync());
+            return resp.IsSuccessStatusCode ? (true, "Turno de caja abierto.") : (false, await ExtractErrorAsync(resp));
         }
-        catch (Exception ex)
+        catch
         {
-            return (false, ex.Message);
+            return (false, "Sin conexión con el servidor.");
         }
     }
 
@@ -188,11 +286,11 @@ public sealed class ApiClientService
                 monto_fisico_contado = montoFisico,
                 detalle_arqueo_json = arqueo
             });
-            return resp.IsSuccessStatusCode ? (true, "Corte Z completado.") : (false, await resp.Content.ReadAsStringAsync());
+            return resp.IsSuccessStatusCode ? (true, "Corte Z completado.") : (false, await ExtractErrorAsync(resp));
         }
-        catch (Exception ex)
+        catch
         {
-            return (false, ex.Message);
+            return (false, "Sin conexión con el servidor.");
         }
     }
 
@@ -206,11 +304,11 @@ public sealed class ApiClientService
                 monto,
                 motivo
             });
-            return resp.IsSuccessStatusCode ? (true, $"{tipo} de ${monto:0.00} registrado.") : (false, await resp.Content.ReadAsStringAsync());
+            return resp.IsSuccessStatusCode ? (true, $"{tipo} de ${monto:0.00} registrado.") : (false, await ExtractErrorAsync(resp));
         }
-        catch (Exception ex)
+        catch
         {
-            return (false, ex.Message);
+            return (false, "Sin conexión con el servidor.");
         }
     }
 
@@ -224,15 +322,13 @@ public sealed class ApiClientService
             IsOnline = true;
             if (!resp.IsSuccessStatusCode)
             {
-                var err = await resp.Content.ReadAsStringAsync();
-                return (false, null, err);
+                return (false, null, await ExtractErrorAsync(resp, "No se pudo registrar la venta."));
             }
             var created = await resp.Content.ReadFromJsonAsync<VentaCreadaDto>();
             return (true, created, string.Empty);
         }
         catch
         {
-            // Contingencia offline (US-20): guarda en cola local SQLite para sincronizar al volver la red
             IsOnline = false;
             request.Origen = "POS_OFFLINE";
             var ticketLocal = _offlineDb.EncolarVentaOffline(request);
@@ -260,6 +356,7 @@ public sealed class ApiClientService
         try
         {
             var resp = await _http.PostAsJsonAsync($"{BaseUrl}/api/v1/sync/ventas-offline", pendientes);
+            if (resp.StatusCode == HttpStatusCode.Unauthorized) { ClearSessionLocal(); return 0; }
             if (!resp.IsSuccessStatusCode) return 0;
 
             foreach (var v in pendientes)
@@ -278,10 +375,7 @@ public sealed class ApiClientService
 
     public async Task<List<PedidoWebResumenDto>> ObtenerPedidosWebAsync()
     {
-        try
-        {
-            return await _http.GetFromJsonAsync<List<PedidoWebResumenDto>>($"{BaseUrl}/api/v1/pedidos-web") ?? new();
-        }
+        try { return await _http.GetFromJsonAsync<List<PedidoWebResumenDto>>($"{BaseUrl}/api/v1/pedidos-web") ?? new(); }
         catch { return new(); }
     }
 
@@ -300,10 +394,7 @@ public sealed class ApiClientService
 
     public async Task<List<CambioPrecioDto>> ObtenerCambiosPrecioPendientesAsync()
     {
-        try
-        {
-            return await _http.GetFromJsonAsync<List<CambioPrecioDto>>($"{BaseUrl}/api/v1/cambios-precio?estado=Pendiente") ?? new();
-        }
+        try { return await _http.GetFromJsonAsync<List<CambioPrecioDto>>($"{BaseUrl}/api/v1/cambios-precio?estado=Pendiente") ?? new(); }
         catch { return new(); }
     }
 
@@ -355,9 +446,9 @@ public sealed class ApiClientService
         try
         {
             var resp = await _http.PostAsJsonAsync($"{BaseUrl}/api/v1/productos", dto);
-            return resp.IsSuccessStatusCode ? (true, string.Empty) : (false, await resp.Content.ReadAsStringAsync());
+            return resp.IsSuccessStatusCode ? (true, string.Empty) : (false, await ExtractErrorAsync(resp));
         }
-        catch (Exception ex) { return (false, ex.Message); }
+        catch { return (false, "Sin conexión con el servidor."); }
     }
 
     public async Task<(bool Ok, string Error)> ActualizarProductoAsync(int idProducto, ProductoCreateDto dto)
@@ -365,9 +456,9 @@ public sealed class ApiClientService
         try
         {
             var resp = await _http.PutAsJsonAsync($"{BaseUrl}/api/v1/productos/{idProducto}", dto);
-            return resp.IsSuccessStatusCode ? (true, string.Empty) : (false, await resp.Content.ReadAsStringAsync());
+            return resp.IsSuccessStatusCode ? (true, string.Empty) : (false, await ExtractErrorAsync(resp));
         }
-        catch (Exception ex) { return (false, ex.Message); }
+        catch { return (false, "Sin conexión con el servidor."); }
     }
 
     public async Task<(bool Ok, string UrlOrError)> SubirImagenProductoAsync(int idProducto, Stream stream, string fileName, string contentType)
@@ -377,15 +468,15 @@ public sealed class ApiClientService
             using var content = new MultipartFormDataContent();
             using var fileContent = new StreamContent(stream);
             fileContent.Headers.ContentType = new MediaTypeHeaderValue(string.IsNullOrWhiteSpace(contentType) ? "image/jpeg" : contentType);
-            content.Add(fileContent, "file", fileName);
+            content.Add(fileContent, "file", Path.GetFileName(fileName));
 
             var resp = await _http.PostAsync($"{BaseUrl}/api/v1/productos/{idProducto}/imagen", content);
-            if (!resp.IsSuccessStatusCode) return (false, await resp.Content.ReadAsStringAsync());
+            if (!resp.IsSuccessStatusCode) return (false, await ExtractErrorAsync(resp, "No se pudo subir la imagen."));
             var doc = await resp.Content.ReadFromJsonAsync<JsonElement>();
             var url = doc.TryGetProperty("imagen_principal_url", out var u) ? (u.GetString() ?? string.Empty) : string.Empty;
             return (true, url);
         }
-        catch (Exception ex) { return (false, ex.Message); }
+        catch { return (false, "Sin conexión con el servidor."); }
     }
 
     // === COMPRAS & CXP ===
@@ -400,14 +491,14 @@ public sealed class ApiClientService
         try
         {
             var resp = await _http.PostAsJsonAsync($"{BaseUrl}/api/v1/compras", dto);
-            if (!resp.IsSuccessStatusCode) return (false, await resp.Content.ReadAsStringAsync());
+            if (!resp.IsSuccessStatusCode) return (false, await ExtractErrorAsync(resp));
             var doc = await resp.Content.ReadFromJsonAsync<JsonElement>();
             var alertas = doc.TryGetProperty("alertas_cambio_precio", out var a) ? a.GetInt32() : 0;
             return (true, alertas > 0
                 ? $"Compra registrada. Se generaron {alertas} alerta(s) en Cambios de Precio."
                 : "Compra registrada e inventario actualizado.");
         }
-        catch (Exception ex) { return (false, ex.Message); }
+        catch { return (false, "Sin conexión con el servidor."); }
     }
 
     public async Task<List<CxpResumenDto>> ObtenerCxpAsync()
@@ -426,9 +517,9 @@ public sealed class ApiClientService
                 metodo_pago = metodo,
                 referencia
             });
-            return resp.IsSuccessStatusCode ? (true, string.Empty) : (false, await resp.Content.ReadAsStringAsync());
+            return resp.IsSuccessStatusCode ? (true, string.Empty) : (false, await ExtractErrorAsync(resp));
         }
-        catch (Exception ex) { return (false, ex.Message); }
+        catch { return (false, "Sin conexión con el servidor."); }
     }
 
     // === COTIZACIONES (RF-05) ===
@@ -443,12 +534,12 @@ public sealed class ApiClientService
         try
         {
             var resp = await _http.PostAsJsonAsync($"{BaseUrl}/api/v1/cotizaciones", dto);
-            if (!resp.IsSuccessStatusCode) return (false, await resp.Content.ReadAsStringAsync());
+            if (!resp.IsSuccessStatusCode) return (false, await ExtractErrorAsync(resp));
             var doc = await resp.Content.ReadFromJsonAsync<JsonElement>();
             var num = doc.TryGetProperty("num_cotizacion", out var p) ? p.GetString() : "COT";
             return (true, $"Cotización {num} creada con éxito.");
         }
-        catch (Exception ex) { return (false, ex.Message); }
+        catch { return (false, "Sin conexión con el servidor."); }
     }
 
     public async Task<(bool Ok, string Message)> ConvertirCotizacionAsync(int idCotizacion, string metodoPago, decimal montoPagado)
@@ -460,11 +551,11 @@ public sealed class ApiClientService
                 metodo_pago = metodoPago,
                 monto_pagado = montoPagado
             });
-            if (!resp.IsSuccessStatusCode) return (false, await resp.Content.ReadAsStringAsync());
+            if (!resp.IsSuccessStatusCode) return (false, await ExtractErrorAsync(resp));
             var doc = await resp.Content.ReadFromJsonAsync<JsonElement>();
             return (true, doc.TryGetProperty("message", out var m) ? (m.GetString() ?? "Convertida.") : "Convertida.");
         }
-        catch (Exception ex) { return (false, ex.Message); }
+        catch { return (false, "Sin conexión con el servidor."); }
     }
 
     // === CONTEOS FÍSICOS & MERMAS (RF-03) ===
@@ -483,9 +574,9 @@ public sealed class ApiClientService
                 descripcion,
                 id_categoria_filtro = idCategoria
             });
-            return resp.IsSuccessStatusCode ? (true, "Sesión de conteo iniciada.") : (false, await resp.Content.ReadAsStringAsync());
+            return resp.IsSuccessStatusCode ? (true, "Sesión de conteo iniciada.") : (false, await ExtractErrorAsync(resp));
         }
-        catch (Exception ex) { return (false, ex.Message); }
+        catch { return (false, "Sin conexión con el servidor."); }
     }
 
     public async Task<(bool Ok, string Message)> EscanearConteoAsync(int idSesion, string codigo, decimal cantidad, bool acumular)
@@ -498,9 +589,9 @@ public sealed class ApiClientService
                 cantidad,
                 modo_acumular = acumular
             });
-            return resp.IsSuccessStatusCode ? (true, $"Escaneo registrado para {codigo}.") : (false, await resp.Content.ReadAsStringAsync());
+            return resp.IsSuccessStatusCode ? (true, $"Escaneo registrado para {codigo}.") : (false, await ExtractErrorAsync(resp));
         }
-        catch (Exception ex) { return (false, ex.Message); }
+        catch { return (false, "Sin conexión con el servidor."); }
     }
 
     public async Task<(bool Ok, string Message)> AplicarAjusteConteoAsync(int idSesion)
@@ -508,9 +599,9 @@ public sealed class ApiClientService
         try
         {
             var resp = await _http.PostAsync($"{BaseUrl}/api/v1/conteos/{idSesion}/aplicar-ajuste", null);
-            return resp.IsSuccessStatusCode ? (true, "Ajuste perpetuo aplicado al inventario y Kardex.") : (false, await resp.Content.ReadAsStringAsync());
+            return resp.IsSuccessStatusCode ? (true, "Ajuste perpetuo aplicado al inventario y Kardex.") : (false, await ExtractErrorAsync(resp));
         }
-        catch (Exception ex) { return (false, ex.Message); }
+        catch { return (false, "Sin conexión con el servidor."); }
     }
 
     public async Task<List<MermaResumenDto>> ObtenerMermasAsync()
@@ -530,9 +621,9 @@ public sealed class ApiClientService
                 tipo,
                 motivo
             });
-            return resp.IsSuccessStatusCode ? (true, "Merma registrada y descontada del Kardex.") : (false, await resp.Content.ReadAsStringAsync());
+            return resp.IsSuccessStatusCode ? (true, "Merma registrada y descontada del Kardex.") : (false, await ExtractErrorAsync(resp));
         }
-        catch (Exception ex) { return (false, ex.Message); }
+        catch { return (false, "Sin conexión con el servidor."); }
     }
 
     // === CLIENTES & CXC (RF-07) ===
@@ -547,9 +638,9 @@ public sealed class ApiClientService
         try
         {
             var resp = await _http.PostAsJsonAsync($"{BaseUrl}/api/v1/clientes", dto);
-            return resp.IsSuccessStatusCode ? (true, "Cliente guardado.") : (false, await resp.Content.ReadAsStringAsync());
+            return resp.IsSuccessStatusCode ? (true, "Cliente guardado.") : (false, await ExtractErrorAsync(resp));
         }
-        catch (Exception ex) { return (false, ex.Message); }
+        catch { return (false, "Sin conexión con el servidor."); }
     }
 
     public async Task<List<CxcResumenDto>> ObtenerCxcAsync()
@@ -567,9 +658,9 @@ public sealed class ApiClientService
                 monto,
                 metodo_pago = metodo
             });
-            return resp.IsSuccessStatusCode ? (true, "Abono registrado.") : (false, await resp.Content.ReadAsStringAsync());
+            return resp.IsSuccessStatusCode ? (true, "Abono registrado.") : (false, await ExtractErrorAsync(resp));
         }
-        catch (Exception ex) { return (false, ex.Message); }
+        catch { return (false, "Sin conexión con el servidor."); }
     }
 
     // === HISTORIAL DE VENTAS, KARDEX POR PRODUCTO & REPORTES ===
@@ -604,9 +695,9 @@ public sealed class ApiClientService
         try
         {
             var resp = await _http.PostAsJsonAsync($"{BaseUrl}/api/v1/ventas/{idVenta}/anular", new { motivo });
-            return resp.IsSuccessStatusCode ? (true, "Venta anulada y stock reintegrado al inventario.") : (false, await resp.Content.ReadAsStringAsync());
+            return resp.IsSuccessStatusCode ? (true, "Venta anulada y stock reintegrado al inventario.") : (false, await ExtractErrorAsync(resp));
         }
-        catch (Exception ex) { return (false, ex.Message); }
+        catch { return (false, "Sin conexión con el servidor."); }
     }
 
     public async Task<List<KardexItemDto>> ObtenerKardexAsync(
@@ -631,14 +722,17 @@ public sealed class ApiClientService
     {
         try
         {
-            var bytes = await _http.GetByteArrayAsync($"{BaseUrl}{endpointRelativo}");
+            var resp = await _http.GetAsync($"{BaseUrl}{endpointRelativo}");
+            if (!resp.IsSuccessStatusCode) return (false, await ExtractErrorAsync(resp, "No se pudo descargar el reporte."));
+            var bytes = await resp.Content.ReadAsByteArrayAsync();
             var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "FerreteriaLaCarmenza", "Reportes");
             Directory.CreateDirectory(folder);
-            var fullPath = Path.Combine(folder, $"{DateTime.Now:yyyyMMdd_HHmm}_{nombreArchivo}");
+            var safeFile = Path.GetFileName(nombreArchivo);
+            var fullPath = Path.Combine(folder, $"{DateTime.Now:yyyyMMdd_HHmm}_{safeFile}");
             await File.WriteAllBytesAsync(fullPath, bytes);
             return (true, fullPath);
         }
-        catch (Exception ex) { return (false, ex.Message); }
+        catch { return (false, "Sin conexión con el servidor."); }
     }
 
     // === USUARIOS Y ROLES (ADMIN) ===
@@ -666,9 +760,9 @@ public sealed class ApiClientService
                 clave,
                 id_rol = idRol
             });
-            return resp.IsSuccessStatusCode ? (true, $"Usuario '{usuario}' creado.") : (false, await resp.Content.ReadAsStringAsync());
+            return resp.IsSuccessStatusCode ? (true, $"Usuario '{usuario}' creado.") : (false, await ExtractErrorAsync(resp));
         }
-        catch (Exception ex) { return (false, ex.Message); }
+        catch { return (false, "Sin conexión con el servidor."); }
     }
 
     public async Task<(bool Ok, string Message)> ActualizarUsuarioAsync(int idUsuario, string nombre, string? correo, int idRol, bool estado, string? nuevaClave)
@@ -683,8 +777,13 @@ public sealed class ApiClientService
                 estado,
                 nueva_clave = nuevaClave
             });
-            return resp.IsSuccessStatusCode ? (true, "Usuario actualizado.") : (false, await resp.Content.ReadAsStringAsync());
+            return resp.IsSuccessStatusCode ? (true, "Usuario actualizado.") : (false, await ExtractErrorAsync(resp));
         }
-        catch (Exception ex) { return (false, ex.Message); }
+        catch { return (false, "Sin conexión con el servidor."); }
+    }
+
+    public void Dispose()
+    {
+        _http.Dispose();
     }
 }

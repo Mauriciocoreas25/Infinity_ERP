@@ -1,12 +1,12 @@
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
-from app.core.database import get_db
+from app.core.database import get_db, lock_query
 from app.core.financial import desglosar_iva_incluido, round2, round3, round4
-from app.core.security import get_current_user, require_admin
+from app.core.security import get_client_ip, get_current_user, require_admin
 from app.models.models import (
     CambioPrecio,
     Compra,
@@ -20,6 +20,7 @@ from app.models.models import (
     Usuario,
 )
 from app.schemas.schemas import CrearCompraRequest, PagoProveedorIn, ProveedorCreate, ResolverCambioPrecioIn
+from app.services.audit_service import registrar_auditoria
 
 router = APIRouter(prefix="/api/v1", tags=["Compras, Proveedores, CxP y Cambios de Precio"])
 
@@ -43,11 +44,16 @@ def listar_proveedores(db: Session = Depends(get_db), _: Usuario = Depends(get_c
 @router.post("/proveedores", status_code=201)
 def crear_proveedor(
     payload: ProveedorCreate,
+    request: Request,
     db: Session = Depends(get_db),
-    _: Usuario = Depends(require_admin),
+    admin: Usuario = Depends(require_admin),
 ):
     prov = Proveedor(**payload.model_dump(), estado=True)
     db.add(prov)
+    db.flush()
+    registrar_auditoria(
+        db, admin, "CREAR_PROVEEDOR", "Proveedor", prov.id_proveedor, {"nombre": prov.nombre}, ip_origen=get_client_ip(request)
+    )
     db.commit()
     db.refresh(prov)
     return {"id_proveedor": prov.id_proveedor, "nombre": prov.nombre}
@@ -56,6 +62,7 @@ def crear_proveedor(
 @router.post("/compras", status_code=201)
 def registrar_compra(
     payload: CrearCompraRequest,
+    request: Request,
     db: Session = Depends(get_db),
     admin: Usuario = Depends(require_admin),
 ):
@@ -66,10 +73,22 @@ def registrar_compra(
     cfg = db.query(ConfiguracionNegocio).filter(ConfiguracionNegocio.id_configuracion == 1).first()
     margen_default = Decimal(cfg.margen_ganancia_default) if cfg else Decimal("30.00")
 
+    prod_ids = sorted({it.id_producto for it in payload.items})
+    prods = (
+        lock_query(
+            db.query(Producto)
+            .filter(Producto.id_producto.in_(prod_ids), Producto.estado == True)
+            .order_by(Producto.id_producto.asc()),
+            db,
+        )
+        .all()
+    )
+    pmap = {p.id_producto: p for p in prods}
+
     total_compra = Decimal("0.00")
     lineas_prep = []
     for item in payload.items:
-        prod = db.query(Producto).filter(Producto.id_producto == item.id_producto, Producto.estado == True).first()
+        prod = pmap.get(item.id_producto)
         if not prod:
             raise HTTPException(status_code=404, detail=f"Producto ID {item.id_producto} no encontrado.")
 
@@ -135,7 +154,6 @@ def registrar_compra(
             )
         )
 
-        # Detección automática de variación de costo -> requiere autorización Admin
         if abs(costo_base - costo_ant) >= Decimal("0.0001"):
             sugerido = round2(costo_base * (Decimal("1") + (margen_default / Decimal("100"))))
             db.add(
@@ -154,7 +172,6 @@ def registrar_compra(
             )
             alertas_precio += 1
 
-    # Si es compra al crédito -> genera CxP automáticamente
     if payload.condicion_pago == "Credito":
         hoy = date.today()
         venc = hoy + timedelta(days=prov.dias_credito or 30)
@@ -171,6 +188,15 @@ def registrar_compra(
             )
         )
 
+    registrar_auditoria(
+        db,
+        admin,
+        "REGISTRAR_COMPRA",
+        "Compra",
+        compra.id_compra,
+        {"factura": compra.numero_factura, "total": str(compra.total), "condicion": compra.condicion_pago},
+        ip_origen=get_client_ip(request),
+    )
     db.commit()
     return {
         "id_compra": compra.id_compra,
@@ -203,10 +229,11 @@ def listar_cxp(db: Session = Depends(get_db), _: Usuario = Depends(require_admin
 def registrar_pago_proveedor(
     id_cxp: int,
     payload: PagoProveedorIn,
+    request: Request,
     db: Session = Depends(get_db),
     admin: Usuario = Depends(require_admin),
 ):
-    cxp = db.query(CuentaPorPagar).filter(CuentaPorPagar.id_cxp == id_cxp).first()
+    cxp = lock_query(db.query(CuentaPorPagar).filter(CuentaPorPagar.id_cxp == id_cxp), db).first()
     if not cxp:
         raise HTTPException(status_code=404, detail="Cuenta por pagar no encontrada.")
     if cxp.estado == "Pagada":
@@ -229,6 +256,15 @@ def registrar_pago_proveedor(
     cxp.monto_pagado = round2(Decimal(cxp.monto_pagado) + monto)
     cxp.saldo_pendiente = round2(Decimal(cxp.monto_total) - Decimal(cxp.monto_pagado))
     cxp.estado = "Pagada" if cxp.saldo_pendiente == 0 else "Parcial"
+    registrar_auditoria(
+        db,
+        admin,
+        "PAGO_PROVEEDOR",
+        "CuentaPorPagar",
+        cxp.id_cxp,
+        {"monto": str(monto), "saldo_pendiente": str(cxp.saldo_pendiente)},
+        ip_origen=get_client_ip(request),
+    )
     db.commit()
     return {"id_cxp": cxp.id_cxp, "saldo_pendiente": cxp.saldo_pendiente, "estado": cxp.estado}
 
@@ -264,10 +300,11 @@ def listar_cambios_precio(estado: str = "Pendiente", db: Session = Depends(get_d
 def resolver_cambio_precio(
     id_cambio: int,
     payload: ResolverCambioPrecioIn,
+    request: Request,
     db: Session = Depends(get_db),
     admin: Usuario = Depends(require_admin),
 ):
-    cp = db.query(CambioPrecio).filter(CambioPrecio.id_cambio_precio == id_cambio).first()
+    cp = lock_query(db.query(CambioPrecio).filter(CambioPrecio.id_cambio_precio == id_cambio), db).first()
     if not cp:
         raise HTTPException(status_code=404, detail="Solicitud de cambio de precio no encontrada.")
     if cp.estado != "Pendiente":
@@ -277,12 +314,14 @@ def resolver_cambio_precio(
     cp.fecha_resolucion = datetime.now()
 
     if payload.aprobar:
+        prod = lock_query(db.query(Producto).filter(Producto.id_producto == cp.id_producto), db).first()
         nuevo_detalle = round4(payload.precio_detalle_aprobado or cp.precio_detalle_sugerido)
         cp.precio_detalle_aprobado = nuevo_detalle
-        cp.producto.precio_detalle = nuevo_detalle
-        if payload.precio_caja_aprobado is not None:
-            cp.precio_caja_aprobado = round4(payload.precio_caja_aprobado)
-            cp.producto.precio_caja = cp.precio_caja_aprobado
+        if prod:
+            prod.precio_detalle = nuevo_detalle
+            if payload.precio_caja_aprobado is not None:
+                cp.precio_caja_aprobado = round4(payload.precio_caja_aprobado)
+                prod.precio_caja = cp.precio_caja_aprobado
         cp.estado = "Aprobado"
     else:
         cp.estado = "Rechazado"
@@ -290,5 +329,14 @@ def resolver_cambio_precio(
     if payload.motivo:
         cp.motivo = payload.motivo
 
+    registrar_auditoria(
+        db,
+        admin,
+        "RESOLVER_CAMBIO_PRECIO",
+        "CambioPrecio",
+        cp.id_cambio_precio,
+        {"estado": cp.estado, "precio_aprobado": str(cp.precio_detalle_aprobado)},
+        ip_origen=get_client_ip(request),
+    )
     db.commit()
     return {"id_cambio_precio": cp.id_cambio_precio, "estado": cp.estado}

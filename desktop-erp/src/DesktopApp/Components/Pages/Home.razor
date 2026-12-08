@@ -271,6 +271,7 @@
     protected override async Task OnInitializedAsync()
     {
         if (!Api.IsAuthenticated) { Nav.NavigateTo("/login"); return; }
+        if (Api.CurrentUser?.Rol != "Admin") { Nav.NavigateTo("/pos"); return; }
         await CargarAsync();
     }
 

@@ -108,7 +108,7 @@ async function cargarProductos() {
         }
         grid.innerHTML = items.map(p => FerreteriaUI.renderProductCard(p, "col-sm-6 col-xl-4")).join("");
     } catch (e) {
-        grid.innerHTML = `<div class="col-12"><div class="alert alert-warning">${e.message}</div></div>`;
+        grid.innerHTML = `<div class="col-12"><div class="alert alert-warning">${FerreteriaUI.escapeHtml(e.message)}</div></div>`;
     }
 }
 

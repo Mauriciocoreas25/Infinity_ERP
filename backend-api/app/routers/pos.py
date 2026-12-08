@@ -2,16 +2,17 @@ from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func, or_
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
-from app.core.database import get_db
+from app.core.database import get_db, lock_query
 from app.core.financial import desglosar_iva_incluido, round2, round3, round4
-from app.core.security import get_current_user, require_admin
+from app.core.security import get_client_ip, get_current_user, is_admin, require_admin
 from app.models.models import (
     AbonoCxc,
     Cliente,
+    ConfiguracionNegocio,
     CorteCaja,
     CuentaPorCobrar,
     DetalleVenta,
@@ -30,6 +31,7 @@ from app.schemas.schemas import (
     CrearVentaRequest,
     MovimientoCajaRequest,
 )
+from app.services.audit_service import registrar_auditoria
 
 router = APIRouter(prefix="/api/v1", tags=["POS, Caja y Sincronización Offline"])
 
@@ -47,7 +49,6 @@ def calcular_resumen_corte(db: Session, corte: CorteCaja) -> dict:
     for v in ventas:
         if v.tipo_comprobante == "Remision":
             continue
-        # En Anticipo suma solo el dinero efectivamente recibido hoy; en Crédito sin prima suma 0
         if v.tipo_comprobante == "Anticipo":
             monto_caja = round2(min(Decimal(v.monto_pagado), Decimal(v.total)))
         elif v.metodo_pago == "Credito":
@@ -63,24 +64,25 @@ def calcular_resumen_corte(db: Session, corte: CorteCaja) -> dict:
         elif v.metodo_pago == "Transferencia":
             ventas_tr += monto_caja
         elif v.metodo_pago == "Mixto" and isinstance(v.detalle_pagos_json, dict):
-            ventas_ef += Decimal(str(v.detalle_pagos_json.get("efectivo", 0)))
-            ventas_tj += Decimal(str(v.detalle_pagos_json.get("tarjeta", 0)))
-            ventas_tr += Decimal(str(v.detalle_pagos_json.get("transferencia", 0)))
+            ventas_ef += round2(max(Decimal("0.00"), Decimal(str(v.detalle_pagos_json.get("efectivo", 0)))))
+            ventas_tj += round2(max(Decimal("0.00"), Decimal(str(v.detalle_pagos_json.get("tarjeta", 0)))))
+            ventas_tr += round2(max(Decimal("0.00"), Decimal(str(v.detalle_pagos_json.get("transferencia", 0)))))
 
     movimientos = db.query(MovimientoCaja).filter(MovimientoCaja.id_corte == corte.id_corte).all()
     ingresos = sum((Decimal(m.monto) for m in movimientos if m.tipo == "Ingreso"), Decimal("0.00"))
     egresos = sum((Decimal(m.monto) for m in movimientos if m.tipo in ("Egreso", "Retiro", "Gasto")), Decimal("0.00"))
 
-    # Regla Anti-Duplicación Coreas ERP: excluye abonos marcados como "Anticipo inicial" porque ya entraron arriba
+    # A-07: Regla Anti-Duplicación basada en bandera booleana es_anticipo_inicial controlada por el servidor
     abonos_turno = (
         db.query(AbonoCxc)
-        .filter(AbonoCxc.id_corte == corte.id_corte, AbonoCxc.metodo_pago == "Efectivo")
+        .filter(
+            AbonoCxc.id_corte == corte.id_corte,
+            AbonoCxc.metodo_pago == "Efectivo",
+            AbonoCxc.es_anticipo_inicial == False,
+        )
         .all()
     )
-    abonos_ef = sum(
-        (Decimal(a.monto) for a in abonos_turno if "Anticipo inicial" not in (a.notas or "")),
-        Decimal("0.00"),
-    )
+    abonos_ef = sum((Decimal(a.monto) for a in abonos_turno), Decimal("0.00"))
 
     efectivo_esperado = round2(Decimal(corte.monto_inicial) + ventas_ef + abonos_ef + ingresos - egresos)
     return {
@@ -113,12 +115,15 @@ def obtener_caja_activa(db: Session = Depends(get_db), user: Usuario = Depends(g
 @router.post("/caja/abrir", status_code=201)
 def abrir_caja(
     payload: AbrirCajaRequest,
+    request: Request,
     db: Session = Depends(get_db),
     user: Usuario = Depends(get_current_user),
 ):
     existente = (
-        db.query(CorteCaja)
-        .filter(CorteCaja.id_usuario == user.id_usuario, CorteCaja.estado == "Abierta")
+        lock_query(
+            db.query(CorteCaja).filter(CorteCaja.id_usuario == user.id_usuario, CorteCaja.estado == "Abierta"),
+            db,
+        )
         .first()
     )
     if existente:
@@ -132,6 +137,16 @@ def abrir_caja(
         estado="Abierta",
     )
     db.add(corte)
+    db.flush()
+    registrar_auditoria(
+        db,
+        user,
+        "ABRIR_CAJA",
+        "CorteCaja",
+        corte.id_corte,
+        {"monto_inicial": str(corte.monto_inicial)},
+        ip_origen=get_client_ip(request),
+    )
     db.commit()
     db.refresh(corte)
     return {"activa": True, "corte": calcular_resumen_corte(db, corte)}
@@ -140,12 +155,15 @@ def abrir_caja(
 @router.post("/caja/movimientos", status_code=201)
 def registrar_movimiento_caja(
     payload: MovimientoCajaRequest,
+    request: Request,
     db: Session = Depends(get_db),
     user: Usuario = Depends(get_current_user),
 ):
     corte = (
-        db.query(CorteCaja)
-        .filter(CorteCaja.id_usuario == user.id_usuario, CorteCaja.estado == "Abierta")
+        lock_query(
+            db.query(CorteCaja).filter(CorteCaja.id_usuario == user.id_usuario, CorteCaja.estado == "Abierta"),
+            db,
+        )
         .first()
     )
     if not corte:
@@ -159,6 +177,16 @@ def registrar_movimiento_caja(
         motivo=payload.motivo.strip(),
     )
     db.add(mov)
+    db.flush()
+    registrar_auditoria(
+        db,
+        user,
+        "MOVIMIENTO_CAJA",
+        "MovimientoCaja",
+        mov.id_movimiento,
+        {"tipo": mov.tipo, "monto": str(mov.monto), "motivo": mov.motivo},
+        ip_origen=get_client_ip(request),
+    )
     db.commit()
     return {"message": "Movimiento registrado.", "resumen": calcular_resumen_corte(db, corte)}
 
@@ -178,12 +206,15 @@ def obtener_corte_x(db: Session = Depends(get_db), user: Usuario = Depends(get_c
 @router.post("/caja/cerrar-z")
 def cerrar_corte_z(
     payload: CerrarCajaRequest,
+    request: Request,
     db: Session = Depends(get_db),
     user: Usuario = Depends(get_current_user),
 ):
     corte = (
-        db.query(CorteCaja)
-        .filter(CorteCaja.id_usuario == user.id_usuario, CorteCaja.estado == "Abierta")
+        lock_query(
+            db.query(CorteCaja).filter(CorteCaja.id_usuario == user.id_usuario, CorteCaja.estado == "Abierta"),
+            db,
+        )
         .first()
     )
     if not corte:
@@ -203,6 +234,15 @@ def cerrar_corte_z(
     corte.detalle_arqueo_json = payload.detalle_arqueo_json
     corte.fecha_cierre = datetime.now()
     corte.estado = "Cerrada"
+    registrar_auditoria(
+        db,
+        user,
+        "CERRAR_CORTE_Z",
+        "CorteCaja",
+        corte.id_corte,
+        {"efectivo_esperado": str(esperado), "contado": str(contado), "diferencia": str(diferencia)},
+        ip_origen=get_client_ip(request),
+    )
     db.commit()
 
     return {
@@ -214,26 +254,57 @@ def cerrar_corte_z(
     }
 
 
-def _procesar_venta_interna(db: Session, payload: CrearVentaRequest, user: Usuario) -> Venta:
+def _procesar_venta_interna(
+    db: Session,
+    payload: CrearVentaRequest,
+    user: Usuario,
+    origen_forzado: str = "POS",
+    ip_origen: str | None = None,
+) -> Venta:
     op_uuid = payload.uuid_operacion or str(uuid.uuid4())
-    # Idempotencia para sincronización de cola offline
     existente = db.query(Venta).filter(Venta.uuid_operacion == op_uuid).first()
     if existente:
         return existente
+
+    user_is_admin = is_admin(user)
+
+    # C-03: Solo Admin puede emitir Notas de Crédito o Débito (alteran efectivo/stock a la inversa)
+    if payload.tipo_comprobante in ("NotaCredito", "NotaDebito") and not user_is_admin:
+        raise HTTPException(
+            status_code=403,
+            detail="Solo un Administrador puede emitir Notas de Crédito o Débito.",
+        )
 
     corte = (
         db.query(CorteCaja)
         .filter(CorteCaja.id_usuario == user.id_usuario, CorteCaja.estado == "Abierta")
         .first()
     )
-    if not corte and payload.origen == "POS":
+    if not corte and origen_forzado == "POS":
         raise HTTPException(status_code=400, detail="Debe abrir un turno de caja antes de cobrar en POS.")
 
+    # M-04: Ordenamos por id_producto para evitar deadlocks y bloqueamos filas con FOR UPDATE
+    items_ordenados = sorted(payload.items, key=lambda it: it.id_producto)
+    prod_ids = sorted({it.id_producto for it in items_ordenados})
+    prods_rows = (
+        lock_query(
+            db.query(Producto)
+            .filter(Producto.id_producto.in_(prod_ids), Producto.estado == True)
+            .order_by(Producto.id_producto.asc()),
+            db,
+        )
+        .all()
+    )
+    prod_map = {p.id_producto: p for p in prods_rows}
+
     detalles_preparados = []
-    total_bruto = Decimal("0.00")
+    total_bruto_con_desc_linea = Decimal("0.00")
+    total_sin_descuentos = Decimal("0.00")
+    descuento_lineas_total = Decimal("0.00")
+    acumulado_base_por_prod: dict[int, Decimal] = {}
 
     for item in payload.items:
-        prod = db.query(Producto).filter(Producto.id_producto == item.id_producto, Producto.estado == True).first()
+        prod = prod_map.get(item.id_producto)
         if not prod:
             raise HTTPException(status_code=404, detail=f"Producto ID {item.id_producto} no encontrado.")
 
@@ -257,23 +328,52 @@ def _procesar_venta_interna(db: Session, payload: CrearVentaRequest, user: Usuar
             precio_unit = Decimal(prod.precio_detalle)
             cant_base = round3(item.cantidad_vendida)
 
-        stock_disp = round3(Decimal(prod.stock_actual) - Decimal(prod.stock_reservado_web))
-        if payload.origen == "POS" and stock_disp < cant_base:
-            raise HTTPException(
-                status_code=409,
-                detail=f"Stock insuficiente para '{prod.nombre}'. Disponible: {stock_disp}, solicitado: {cant_base}.",
-            )
+        acumulado_base_por_prod[prod.id_producto] = (
+            acumulado_base_por_prod.get(prod.id_producto, Decimal("0.000")) + cant_base
+        )
 
-        linea_sub = round2((Decimal(item.cantidad_vendida) * precio_unit) - Decimal(item.descuento))
-        if linea_sub < 0:
-            linea_sub = Decimal("0.00")
-        total_bruto += linea_sub
+        linea_bruta = round2(Decimal(item.cantidad_vendida) * precio_unit)
+        desc_linea = round2(Decimal(item.descuento))
+        if desc_linea > linea_bruta:
+            raise HTTPException(status_code=400, detail=f"El descuento en '{prod.nombre}' excede el importe de la línea.")
+        linea_sub = round2(linea_bruta - desc_linea)
+        total_sin_descuentos += linea_bruta
+        descuento_lineas_total += desc_linea
+        total_bruto_con_desc_linea += linea_sub
 
         detalles_preparados.append((prod, item, cant_base, precio_unit, linea_sub))
 
-    total_final = round2(max(Decimal("0.00"), total_bruto - Decimal(payload.descuento_global)))
+    # Validación de stock acumulado (previene dividir un mismo producto en múltiples líneas)
+    if origen_forzado == "POS" and payload.tipo_comprobante not in ("NotaCredito", "Remision"):
+        for pid, total_solicitado in acumulado_base_por_prod.items():
+            prod = prod_map[pid]
+            stock_disp = round3(Decimal(prod.stock_actual) - Decimal(prod.stock_reservado_web))
+            if stock_disp < total_solicitado:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Stock insuficiente para '{prod.nombre}'. Disponible: {stock_disp}, solicitado: {total_solicitado}.",
+                )
+
+    desc_global = round2(Decimal(payload.descuento_global))
+    if desc_global > total_bruto_con_desc_linea:
+        raise HTTPException(status_code=400, detail="El descuento global no puede exceder el subtotal de la venta.")
+
+    # C-03: Control estricto de tope de descuento para cajeros en backend
+    descuento_total = round2(descuento_lineas_total + desc_global)
+    if total_sin_descuentos > 0 and descuento_total > 0 and not user_is_admin:
+        cfg = db.query(ConfiguracionNegocio).filter(ConfiguracionNegocio.id_configuracion == 1).first()
+        max_pct = Decimal(cfg.max_descuento_cajero_pct) if cfg else Decimal("10.00")
+        pct_aplicado = (descuento_total / total_sin_descuentos) * Decimal("100")
+        if pct_aplicado > max_pct:
+            raise HTTPException(
+                status_code=403,
+                detail=f"El descuento ({pct_aplicado:.2f}%) supera el máximo permitido para cajero ({max_pct}%). Requiere Administrador.",
+            )
+
+    total_final = round2(total_bruto_con_desc_linea - desc_global)
     subtotal_neto, iva = desglosar_iva_incluido(total_final)
 
+    detalle_pagos_dict: dict | None = None
     es_anticipo = payload.tipo_comprobante == "Anticipo"
     if es_anticipo:
         monto_recibido = round2(max(Decimal("0.00"), Decimal(payload.monto_pagado)))
@@ -288,7 +388,28 @@ def _procesar_venta_interna(db: Session, payload: CrearVentaRequest, user: Usuar
         cambio = Decimal("0.00")
         monto_pagado_guardado = Decimal("0.00")
         estado_venta = "Pendiente"
+    elif payload.metodo_pago == "Mixto":
+        if payload.detalle_pagos_json is None:
+            raise HTTPException(status_code=400, detail="Debe detallar los montos de pago mixto.")
+        ef = round2(payload.detalle_pagos_json.efectivo)
+        tj = round2(payload.detalle_pagos_json.tarjeta)
+        tr = round2(payload.detalle_pagos_json.transferencia)
+        suma_mixto = round2(ef + tj + tr)
+        if suma_mixto < total_final:
+            raise HTTPException(status_code=400, detail="La suma del pago mixto es menor al total de la venta.")
+        detalle_pagos_dict = {"efectivo": str(ef), "tarjeta": str(tj), "transferencia": str(tr)}
+        monto_pagado_guardado = suma_mixto
+        monto_abonado = total_final
+        saldo_pendiente = Decimal("0.00")
+        cambio = round2(max(Decimal("0.00"), suma_mixto - total_final))
+        estado_venta = "Completada"
     else:
+        # C-03: En ventas de contado, si el cliente especifica monto_pagado > 0 debe cubrir total_final
+        if payload.monto_pagado > 0 and round2(payload.monto_pagado) < total_final:
+            raise HTTPException(
+                status_code=400,
+                detail=f"El monto pagado (${round2(payload.monto_pagado)}) es menor al total de la venta (${total_final}).",
+            )
         monto_pagado_guardado = round2(payload.monto_pagado if payload.monto_pagado > 0 else total_final)
         monto_abonado = total_final
         saldo_pendiente = Decimal("0.00")
@@ -296,7 +417,6 @@ def _procesar_venta_interna(db: Session, payload: CrearVentaRequest, user: Usuar
         estado_venta = "Completada"
 
     hoy_str = datetime.now().strftime("%Y%m%d")
-    correlativo = (db.query(func.count(Venta.id_venta)).scalar() or 0) + 1
     prefijos = {
         "Ticket": "T",
         "NotaVenta": "NV",
@@ -308,21 +428,21 @@ def _procesar_venta_interna(db: Session, payload: CrearVentaRequest, user: Usuar
         "Anticipo": "ANT",
     }
     prefijo = prefijos.get(payload.tipo_comprobante, "T")
-    num_comp = f"{prefijo}-{hoy_str}-{correlativo:04d}"
 
+    # M-04: Correlativo sin condición de carrera: primero insertamos con marcador único temporal y luego usamos id_venta
     venta = Venta(
         uuid_operacion=op_uuid,
-        num_comprobante=num_comp,
-        origen=payload.origen,
+        num_comprobante=f"TMP-{uuid.uuid4().hex[:16]}",
+        origen=origen_forzado,
         tipo_comprobante=payload.tipo_comprobante,
         metodo_pago=payload.metodo_pago,
-        detalle_pagos_json=payload.detalle_pagos_json,
+        detalle_pagos_json=detalle_pagos_dict,
         id_corte=corte.id_corte if corte else None,
         id_usuario=user.id_usuario,
         id_cliente=payload.id_cliente,
         subtotal=subtotal_neto,
         impuesto=iva,
-        descuento=round2(payload.descuento_global),
+        descuento=desc_global,
         total=total_final,
         monto_pagado=monto_pagado_guardado,
         cambio=cambio,
@@ -330,6 +450,8 @@ def _procesar_venta_interna(db: Session, payload: CrearVentaRequest, user: Usuar
     )
     db.add(venta)
     db.flush()
+    num_comp = f"{prefijo}-{hoy_str}-{venta.id_venta:05d}"
+    venta.num_comprobante = num_comp
 
     if es_anticipo and saldo_pendiente > 0:
         cli = db.query(Cliente).filter(Cliente.id_cliente == payload.id_cliente, Cliente.estado == True).first()
@@ -357,10 +479,14 @@ def _procesar_venta_interna(db: Session, payload: CrearVentaRequest, user: Usuar
                     monto=monto_abonado,
                     metodo_pago=payload.metodo_pago if payload.metodo_pago in ("Efectivo", "Transferencia", "Tarjeta") else "Efectivo",
                     notas=f"Anticipo inicial en venta #{num_comp}",
+                    es_anticipo_inicial=True,
                 )
             )
     elif payload.metodo_pago == "Credito":
-        cli = db.query(Cliente).filter(Cliente.id_cliente == payload.id_cliente, Cliente.estado == True).first()
+        cli = (
+            lock_query(db.query(Cliente).filter(Cliente.id_cliente == payload.id_cliente, Cliente.estado == True), db)
+            .first()
+        )
         if not cli or not cli.permite_credito:
             raise HTTPException(status_code=400, detail="Este cliente no tiene crédito habilitado.")
         deuda_actual = sum(
@@ -430,9 +556,20 @@ def _procesar_venta_interna(db: Session, payload: CrearVentaRequest, user: Usuar
                     costo_unitario=round4(prod.precio_compra),
                     saldo_anterior=saldo_ant,
                     saldo_resultante=saldo_nuevo,
-                    observacion=f"{payload.tipo_comprobante} {payload.origen} ({item.presentacion})",
+                    observacion=f"{payload.tipo_comprobante} {origen_forzado} ({item.presentacion})",
                 )
             )
+
+    if es_nota_credito or descuento_total > 0:
+        registrar_auditoria(
+            db,
+            user,
+            "VENTA_ESPECIAL",
+            "Venta",
+            venta.id_venta,
+            {"num_comprobante": num_comp, "tipo": payload.tipo_comprobante, "descuento_total": str(descuento_total)},
+            ip_origen=ip_origen,
+        )
 
     db.commit()
     db.refresh(venta)
@@ -442,11 +579,17 @@ def _procesar_venta_interna(db: Session, payload: CrearVentaRequest, user: Usuar
 @router.post("/ventas", status_code=201)
 def crear_venta(
     payload: CrearVentaRequest,
+    request: Request,
     db: Session = Depends(get_db),
     user: Usuario = Depends(get_current_user),
 ):
-    venta = _procesar_venta_interna(db, payload, user)
-    monto_abonado = round2(min(Decimal(venta.monto_pagado), Decimal(venta.total))) if venta.tipo_comprobante == "Anticipo" else (Decimal("0.00") if venta.metodo_pago == "Credito" else Decimal(venta.total))
+    # C-03: Siempre forzamos origen='POS' en este endpoint para impedir evasión de caja/stock
+    venta = _procesar_venta_interna(db, payload, user, origen_forzado="POS", ip_origen=get_client_ip(request))
+    monto_abonado = (
+        round2(min(Decimal(venta.monto_pagado), Decimal(venta.total)))
+        if venta.tipo_comprobante == "Anticipo"
+        else (Decimal("0.00") if venta.metodo_pago == "Credito" else Decimal(venta.total))
+    )
     saldo_pendiente = round2(max(Decimal("0.00"), Decimal(venta.total) - monto_abonado))
     return {
         "id_venta": venta.id_venta,
@@ -470,8 +613,8 @@ def listar_ventas(
     hasta: date | None = Query(default=None),
     tipo_comprobante: str | None = Query(default=None),
     estado: str | None = Query(default=None),
-    q: str | None = Query(default=None),
-    limit: int = Query(default=200, le=500),
+    q: str | None = Query(default=None, max_length=120),
+    limit: int = Query(default=200, ge=1, le=500),
     db: Session = Depends(get_db),
     _: Usuario = Depends(get_current_user),
 ):
@@ -555,68 +698,103 @@ def obtener_detalle_venta(id_venta: int, db: Session = Depends(get_db), _: Usuar
 def anular_venta(
     id_venta: int,
     payload: AnularVentaRequest,
+    request: Request,
     db: Session = Depends(get_db),
     admin: Usuario = Depends(require_admin),
 ):
-    venta = db.query(Venta).filter(Venta.id_venta == id_venta).first()
+    venta = lock_query(db.query(Venta).filter(Venta.id_venta == id_venta), db).first()
     if not venta:
         raise HTTPException(status_code=404, detail="Venta no encontrada.")
     if venta.estado == "Anulada":
         raise HTTPException(status_code=400, detail="La venta ya fue anulada.")
+    if venta.tipo_comprobante == "NotaCredito":
+        raise HTTPException(status_code=400, detail="Las Notas de Crédito no pueden anularse directamente.")
 
     venta.estado = "Anulada"
     venta.motivo_anulacion = payload.motivo.strip()
     venta.id_usuario_anula = admin.id_usuario
 
-    for det in venta.detalles:
-        prod = det.producto
-        saldo_ant = Decimal(prod.stock_actual)
-        saldo_nuevo = round3(saldo_ant + Decimal(det.cantidad_unidades_base))
-        prod.stock_actual = saldo_nuevo
-        db.add(
-            KardexInventario(
-                id_producto=prod.id_producto,
-                id_usuario=admin.id_usuario,
-                tipo_movimiento="ANULACION_VENTA",
-                referencia_documento=venta.num_comprobante,
-                cantidad_movimiento=Decimal(det.cantidad_unidades_base),
-                costo_unitario=det.costo_unitario_base,
-                saldo_anterior=saldo_ant,
-                saldo_resultante=saldo_nuevo,
-                observacion=f"Reintegro por anulación: {payload.motivo}",
-            )
-        )
+    # Integridad: cancelar CuentaPorCobrar vinculada (si la venta fue a crédito o anticipo)
+    cxc = lock_query(db.query(CuentaPorCobrar).filter(CuentaPorCobrar.id_venta == venta.id_venta), db).first()
+    if cxc and cxc.estado != "Anulada":
+        cxc.estado = "Anulada"
+        cxc.saldo_pendiente = Decimal("0.00")
 
+    # Solo reintegrar stock si el comprobante realmente descontó inventario (Remision nunca descontó)
+    if venta.tipo_comprobante != "Remision":
+        prod_ids = sorted({d.id_producto for d in venta.detalles})
+        prods = (
+            lock_query(
+                db.query(Producto).filter(Producto.id_producto.in_(prod_ids)).order_by(Producto.id_producto.asc()),
+                db,
+            )
+            .all()
+        )
+        pmap = {p.id_producto: p for p in prods}
+        for det in venta.detalles:
+            prod = pmap.get(det.id_producto)
+            if not prod:
+                continue
+            saldo_ant = Decimal(prod.stock_actual)
+            saldo_nuevo = round3(saldo_ant + Decimal(det.cantidad_unidades_base))
+            prod.stock_actual = saldo_nuevo
+            db.add(
+                KardexInventario(
+                    id_producto=prod.id_producto,
+                    id_usuario=admin.id_usuario,
+                    tipo_movimiento="ANULACION_VENTA",
+                    referencia_documento=venta.num_comprobante,
+                    cantidad_movimiento=Decimal(det.cantidad_unidades_base),
+                    costo_unitario=det.costo_unitario_base,
+                    saldo_anterior=saldo_ant,
+                    saldo_resultante=saldo_nuevo,
+                    observacion=f"Reintegro por anulación: {payload.motivo.strip()}",
+                )
+            )
+
+    registrar_auditoria(
+        db,
+        admin,
+        "ANULAR_VENTA",
+        "Venta",
+        venta.id_venta,
+        {"num_comprobante": venta.num_comprobante, "motivo": payload.motivo.strip(), "cxc_anulada": bool(cxc)},
+        ip_origen=get_client_ip(request),
+    )
     db.commit()
     return {"message": f"Venta {venta.num_comprobante} anulada y stock reintegrado."}
 
 
 @router.get("/sync/catalogo")
-def sync_catalogo_offline(db: Session = Depends(get_db), _: Usuario = Depends(get_current_user)):
+def sync_catalogo_offline(db: Session = Depends(get_db), user: Usuario = Depends(get_current_user)):
     prods = db.query(Producto).filter(Producto.estado == True).all()
+    show_cost = is_admin(user)
     return {
         "timestamp": datetime.now(),
         "total": len(prods),
-        "productos": [map_producto(p) for p in prods],
+        "productos": [map_producto(p, include_cost=show_cost) for p in prods],
     }
 
 
 @router.post("/sync/ventas-offline")
 def sync_ventas_offline(
     lote: list[CrearVentaRequest],
+    request: Request,
     db: Session = Depends(get_db),
     user: Usuario = Depends(get_current_user),
 ):
+    if len(lote) > 100:
+        raise HTTPException(status_code=400, detail="Máximo 100 ventas por lote de sincronización.")
     resultados = []
+    ip = get_client_ip(request)
     for req in lote:
-        req.origen = "POS_OFFLINE"
-        v = _procesar_venta_interna(db, req, user)
+        v = _procesar_venta_interna(db, req, user, origen_forzado="POS_OFFLINE", ip_origen=ip)
         resultados.append({"uuid_operacion": v.uuid_operacion, "num_comprobante": v.num_comprobante, "id_venta": v.id_venta})
     return {"sincronizadas": len(resultados), "resultados": resultados}
 
 
 @router.get("/reportes/dashboard")
-def dashboard_kpis(db: Session = Depends(get_db), _: Usuario = Depends(get_current_user)):
+def dashboard_kpis(db: Session = Depends(get_db), user: Usuario = Depends(get_current_user)):
     hoy_inicio = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
     ventas_hoy = (
         db.query(Venta)
@@ -624,11 +802,13 @@ def dashboard_kpis(db: Session = Depends(get_db), _: Usuario = Depends(get_curre
         .all()
     )
     ingresos_hoy = sum((Decimal(v.total) for v in ventas_hoy), Decimal("0.00"))
-    costo_hoy = Decimal("0.00")
-    for v in ventas_hoy:
-        for d in v.detalles:
-            costo_hoy += Decimal(d.cantidad_unidades_base) * Decimal(d.costo_unitario_base)
-    utilidad_hoy = round2(ingresos_hoy - costo_hoy)
+    utilidad_hoy = Decimal("0.00")
+    if is_admin(user):
+        costo_hoy = Decimal("0.00")
+        for v in ventas_hoy:
+            for d in v.detalles:
+                costo_hoy += Decimal(d.cantidad_unidades_base) * Decimal(d.costo_unitario_base)
+        utilidad_hoy = round2(ingresos_hoy - costo_hoy)
 
     stock_bajo = (
         db.query(Producto)

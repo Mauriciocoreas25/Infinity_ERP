@@ -1,4 +1,4 @@
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time
 from decimal import Decimal
 import io
 
@@ -6,16 +6,18 @@ from fastapi import APIRouter, Depends, Query
 from fastapi.responses import StreamingResponse
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
-from sqlalchemy.orm import Session
+from sqlalchemy import case, func
+from sqlalchemy.orm import Session, joinedload
 
 from app.core.database import get_db
 from app.core.financial import round2, round3
-from app.core.security import get_current_user, require_admin
+from app.core.security import require_admin
 from app.models.models import (
     CambioPrecio,
     Compra,
     CuentaPorCobrar,
     CuentaPorPagar,
+    DetalleVenta,
     Merma,
     MovimientoCaja,
     PedidoWeb,
@@ -30,6 +32,14 @@ HEADER_FILL = PatternFill(start_color="0F3D7A", end_color="0F3D7A", fill_type="s
 HEADER_FONT = Font(color="FFFFFF", bold=True)
 TOTAL_FILL = PatternFill(start_color="EFECE5", end_color="EFECE5", fill_type="solid")
 TOTAL_FONT = Font(bold=True)
+
+
+def _safe_cell(value: str | None) -> str:
+    """M-02: Neutraliza fórmulas de Excel/CSV (CWE-1236) anteponiendo comilla simple."""
+    s = str(value or "")
+    if s and s[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + s
+    return s
 
 
 def _rango_fechas(desde: date | None, hasta: date | None) -> tuple[datetime, datetime]:
@@ -64,15 +74,16 @@ def dashboard_financiero(
     desde: date | None = Query(default=None),
     hasta: date | None = Query(default=None),
     db: Session = Depends(get_db),
-    _: Usuario = Depends(get_current_user),
+    _: Usuario = Depends(require_admin),
 ):
     dt_desde, dt_hasta = _rango_fechas(desde, hasta)
     hoy = date.today()
     inicio_mes = datetime.combine(hoy.replace(day=1), time.min)
 
-    # 1. Ventas del período seleccionado
+    # 1. Ventas del período seleccionado (con eager loading para evitar N+1)
     ventas_periodo = (
         db.query(Venta)
+        .options(joinedload(Venta.detalles).joinedload(DetalleVenta.producto))
         .filter(
             Venta.fecha_hora >= dt_desde,
             Venta.fecha_hora <= dt_hasta,
@@ -124,70 +135,78 @@ def dashboard_financiero(
     cant_ventas = len(ventas_periodo)
     ticket_promedio = round2(ingresos_brutos / cant_ventas) if cant_ventas > 0 else Decimal("0.00")
 
-    # 2. Ventas del Mes Actual y Ventas Acumuladas Históricas
-    ventas_mes_rows = (
-        db.query(Venta)
-        .filter(Venta.fecha_hora >= inicio_mes, Venta.estado == "Completada", Venta.tipo_comprobante != "Remision")
-        .all()
-    )
-    ventas_mes = round2(
-        sum(
-            (Decimal(v.total) * (Decimal("-1") if v.tipo_comprobante == "NotaCredito" else Decimal("1")) for v in ventas_mes_rows),
-            Decimal("0.00"),
-        )
-    )
+    # 2. Ventas del Mes Actual y Acumuladas Históricas vía agregación SQL (sin cargar historial en RAM)
+    signed_total_expr = case((Venta.tipo_comprobante == "NotaCredito", -Venta.total), else_=Venta.total)
 
-    todas_ventas = (
-        db.query(Venta)
-        .filter(Venta.estado == "Completada", Venta.tipo_comprobante != "Remision")
-        .all()
+    ventas_mes = round2(
+        Decimal(
+            db.query(func.coalesce(func.sum(signed_total_expr), 0))
+            .filter(Venta.fecha_hora >= inicio_mes, Venta.estado == "Completada", Venta.tipo_comprobante != "Remision")
+            .scalar()
+            or 0
+        )
     )
     ventas_acumuladas = round2(
-        sum(
-            (Decimal(v.total) * (Decimal("-1") if v.tipo_comprobante == "NotaCredito" else Decimal("1")) for v in todas_ventas),
-            Decimal("0.00"),
+        Decimal(
+            db.query(func.coalesce(func.sum(signed_total_expr), 0))
+            .filter(Venta.estado == "Completada", Venta.tipo_comprobante != "Remision")
+            .scalar()
+            or 0
         )
     )
 
-    # 3. Gastos de Caja, Mermas y Compras del período
-    mermas_rows = db.query(Merma).filter(Merma.fecha_hora >= dt_desde, Merma.fecha_hora <= dt_hasta).all()
-    total_mermas = round2(sum((Decimal(m.costo_total) for m in mermas_rows), Decimal("0.00")))
-
-    gastos_rows = (
-        db.query(MovimientoCaja)
-        .filter(
-            MovimientoCaja.fecha_hora >= dt_desde,
-            MovimientoCaja.fecha_hora <= dt_hasta,
-            MovimientoCaja.tipo.in_(["Gasto", "Egreso"]),
+    # 3. Gastos de Caja, Mermas y Compras del período (agregaciones SQL)
+    total_mermas = round2(
+        Decimal(
+            db.query(func.coalesce(func.sum(Merma.costo_total), 0))
+            .filter(Merma.fecha_hora >= dt_desde, Merma.fecha_hora <= dt_hasta)
+            .scalar()
+            or 0
         )
-        .all()
     )
-    total_gastos_caja = round2(sum((Decimal(g.monto) for g in gastos_rows), Decimal("0.00")))
-
-    compras_rows = (
-        db.query(Compra)
+    total_gastos_caja = round2(
+        Decimal(
+            db.query(func.coalesce(func.sum(MovimientoCaja.monto), 0))
+            .filter(
+                MovimientoCaja.fecha_hora >= dt_desde,
+                MovimientoCaja.fecha_hora <= dt_hasta,
+                MovimientoCaja.tipo.in_(["Gasto", "Egreso"]),
+            )
+            .scalar()
+            or 0
+        )
+    )
+    comp_agg = (
+        db.query(
+            func.coalesce(func.sum(Compra.total), 0),
+            func.coalesce(func.sum(Compra.iva), 0),
+        )
         .filter(Compra.fecha_compra >= dt_desde, Compra.fecha_compra <= dt_hasta, Compra.estado == "Completada")
-        .all()
+        .first()
     )
-    total_compras = round2(sum((Decimal(c.total) for c in compras_rows), Decimal("0.00")))
-    iva_credito = round2(sum((Decimal(c.iva) for c in compras_rows), Decimal("0.00")))
+    total_compras = round2(Decimal(comp_agg[0] if comp_agg else 0))
+    iva_credito = round2(Decimal(comp_agg[1] if comp_agg else 0))
 
     # 4. Utilidad Bruta Real, Utilidad Neta Operativa y Margen %
     utilidad_bruta = round2(ingresos_brutos - costo_ventas - total_mermas)
     utilidad_neta = round2(utilidad_bruta - total_gastos_caja)
     margen_bruto_pct = round2((utilidad_bruta / ingresos_brutos) * Decimal("100")) if ingresos_brutos > 0 else Decimal("0.00")
 
-    # 5. Saldos CxP, CxC y Alertas Operativas
+    # 5. Saldos CxP, CxC y Alertas Operativas (agregaciones SQL)
     cxp_pendiente = round2(
-        sum(
-            (Decimal(c.saldo_pendiente) for c in db.query(CuentaPorPagar).filter(CuentaPorPagar.estado.in_(["Pendiente", "Parcial"])).all()),
-            Decimal("0.00"),
+        Decimal(
+            db.query(func.coalesce(func.sum(CuentaPorPagar.saldo_pendiente), 0))
+            .filter(CuentaPorPagar.estado.in_(["Pendiente", "Parcial"]))
+            .scalar()
+            or 0
         )
     )
     cxc_pendiente = round2(
-        sum(
-            (Decimal(c.saldo_pendiente) for c in db.query(CuentaPorCobrar).filter(CuentaPorCobrar.estado.in_(["Pendiente", "Parcial"])).all()),
-            Decimal("0.00"),
+        Decimal(
+            db.query(func.coalesce(func.sum(CuentaPorCobrar.saldo_pendiente), 0))
+            .filter(CuentaPorCobrar.estado.in_(["Pendiente", "Parcial"]))
+            .scalar()
+            or 0
         )
     )
 
@@ -271,6 +290,7 @@ def libro_iva_consumidor_final(
 
     ventas = (
         db.query(Venta)
+        .options(joinedload(Venta.cliente))
         .filter(
             Venta.fecha_hora >= dt_desde,
             Venta.fecha_hora <= dt_hasta,
@@ -291,9 +311,9 @@ def libro_iva_consumidor_final(
         tot_gen += Decimal(v.total)
         ws.append([
             v.fecha_hora.strftime("%d/%m/%Y"),
-            v.tipo_comprobante,
-            v.num_comprobante,
-            v.cliente.nombre if v.cliente else "Consumidor Final",
+            _safe_cell(v.tipo_comprobante),
+            _safe_cell(v.num_comprobante),
+            _safe_cell(v.cliente.nombre if v.cliente else "Consumidor Final"),
             0.00,
             float(v.subtotal),
             float(v.impuesto),
@@ -338,6 +358,7 @@ def libro_iva_contribuyentes(
 
     ventas = (
         db.query(Venta)
+        .options(joinedload(Venta.cliente))
         .filter(
             Venta.fecha_hora >= dt_desde,
             Venta.fecha_hora <= dt_hasta,
@@ -362,11 +383,11 @@ def libro_iva_contribuyentes(
         tot_gen += tot
         ws.append([
             v.fecha_hora.strftime("%d/%m/%Y"),
-            v.tipo_comprobante,
-            v.num_comprobante,
-            v.cliente.nombre if v.cliente else "Contribuyente",
-            v.cliente.documento if v.cliente else "",
-            v.cliente.nrc if v.cliente else "",
+            _safe_cell(v.tipo_comprobante),
+            _safe_cell(v.num_comprobante),
+            _safe_cell(v.cliente.nombre if v.cliente else "Contribuyente"),
+            _safe_cell(v.cliente.documento if v.cliente else ""),
+            _safe_cell(v.cliente.nrc if v.cliente else ""),
             float(neto),
             float(iva),
             float(tot),
@@ -411,6 +432,7 @@ def libro_iva_compras(
 
     compras = (
         db.query(Compra)
+        .options(joinedload(Compra.proveedor))
         .filter(Compra.fecha_compra >= dt_desde, Compra.fecha_compra <= dt_hasta, Compra.estado == "Completada")
         .order_by(Compra.fecha_compra.asc())
         .all()
@@ -426,12 +448,12 @@ def libro_iva_compras(
         tot_gen += Decimal(c.total)
         ws.append([
             c.fecha_compra.strftime("%d/%m/%Y"),
-            c.tipo_documento,
-            c.numero_factura,
-            c.proveedor.nombre if c.proveedor else "",
-            c.proveedor.nit if c.proveedor else "",
-            c.proveedor.nrc if c.proveedor else "",
-            c.condicion_pago,
+            _safe_cell(c.tipo_documento),
+            _safe_cell(c.numero_factura),
+            _safe_cell(c.proveedor.nombre if c.proveedor else ""),
+            _safe_cell(c.proveedor.nit if c.proveedor else ""),
+            _safe_cell(c.proveedor.nrc if c.proveedor else ""),
+            _safe_cell(c.condicion_pago),
             float(c.subtotal),
             float(c.iva),
             float(c.total),
@@ -456,13 +478,13 @@ def reporte_consolidado_utilidades_mermas(
     dt_desde, dt_hasta = _rango_fechas(desde, hasta)
     wb = Workbook()
 
-    # Hoja 1: Ventas y Utilidad Bruta
     ws1 = wb.active
     ws1.title = "Ventas y Utilidades"
     _style_header(ws1, ["Fecha", "Comprobante", "Tipo", "Método Pago", "Total", "Costo Real", "Utilidad Bruta"])
 
     ventas = (
         db.query(Venta)
+        .options(joinedload(Venta.detalles))
         .filter(Venta.fecha_hora >= dt_desde, Venta.fecha_hora <= dt_hasta, Venta.estado == "Completada")
         .order_by(Venta.fecha_hora.desc())
         .all()
@@ -471,24 +493,28 @@ def reporte_consolidado_utilidades_mermas(
         costo = round2(sum((Decimal(d.cantidad_unidades_base) * Decimal(d.costo_unitario_base) for d in v.detalles), Decimal("0.00")))
         ws1.append([
             v.fecha_hora.strftime("%d/%m/%Y %H:%M"),
-            v.num_comprobante,
-            v.tipo_comprobante,
-            v.metodo_pago,
+            _safe_cell(v.num_comprobante),
+            _safe_cell(v.tipo_comprobante),
+            _safe_cell(v.metodo_pago),
             float(v.total),
             float(costo),
             float(round2(Decimal(v.total) - costo)),
         ])
 
-    # Hoja 2: Mermas y Gastos Operativos
     ws2 = wb.create_sheet("Mermas y Gastos")
     _style_header(ws2, ["Fecha", "Categoría", "Detalle / Producto", "Motivo", "Monto ($)"])
 
-    for m in db.query(Merma).filter(Merma.fecha_hora >= dt_desde, Merma.fecha_hora <= dt_hasta).all():
+    for m in (
+        db.query(Merma)
+        .options(joinedload(Merma.producto))
+        .filter(Merma.fecha_hora >= dt_desde, Merma.fecha_hora <= dt_hasta)
+        .all()
+    ):
         ws2.append([
             m.fecha_hora.strftime("%d/%m/%Y %H:%M"),
-            f"Merma ({m.tipo})",
-            m.producto.nombre if m.producto else "",
-            m.motivo,
+            _safe_cell(f"Merma ({m.tipo})"),
+            _safe_cell(m.producto.nombre if m.producto else ""),
+            _safe_cell(m.motivo),
             float(m.costo_total),
         ])
     for g in db.query(MovimientoCaja).filter(
@@ -498,9 +524,9 @@ def reporte_consolidado_utilidades_mermas(
     ).all():
         ws2.append([
             g.fecha_hora.strftime("%d/%m/%Y %H:%M"),
-            f"Caja ({g.tipo})",
+            _safe_cell(f"Caja ({g.tipo})"),
             "Movimiento de Caja",
-            g.motivo,
+            _safe_cell(g.motivo),
             float(g.monto),
         ])
 
@@ -514,15 +540,21 @@ def exportar_ventas_excel(db: Session = Depends(get_db), _: Usuario = Depends(re
     ws.title = "Ventas y Utilidad"
     _style_header(ws, ["Fecha", "Comprobante", "Origen", "Método Pago", "Estado", "Subtotal Neto", "IVA 13%", "Total", "Costo Real", "Utilidad Bruta"])
 
-    for v in db.query(Venta).order_by(Venta.fecha_hora.desc()).limit(1000).all():
+    for v in (
+        db.query(Venta)
+        .options(joinedload(Venta.detalles))
+        .order_by(Venta.fecha_hora.desc())
+        .limit(1000)
+        .all()
+    ):
         costo_total = round2(sum((Decimal(d.cantidad_unidades_base) * Decimal(d.costo_unitario_base) for d in v.detalles), Decimal("0.00")))
         utilidad = round2(Decimal(v.total) - costo_total) if v.estado == "Completada" else Decimal("0.00")
         ws.append([
             v.fecha_hora.strftime("%Y-%m-%d %H:%M"),
-            v.num_comprobante,
-            v.origen,
-            v.metodo_pago,
-            v.estado,
+            _safe_cell(v.num_comprobante),
+            _safe_cell(v.origen),
+            _safe_cell(v.metodo_pago),
+            _safe_cell(v.estado),
             float(v.subtotal),
             float(v.impuesto),
             float(v.total),
@@ -540,14 +572,20 @@ def exportar_inventario_excel(db: Session = Depends(get_db), _: Usuario = Depend
     ws.title = "Inventario Valorizado"
     _style_header(ws, ["SKU", "Producto", "Categoría", "Unidad", "Stock Físico", "Reservado Web", "Disponible", "Mínimo", "Costo Unit.", "Precio Detalle", "Valor Costo"])
 
-    for p in db.query(Producto).filter(Producto.estado == True).order_by(Producto.nombre).all():
+    for p in (
+        db.query(Producto)
+        .options(joinedload(Producto.categoria), joinedload(Producto.unidad_base))
+        .filter(Producto.estado == True)
+        .order_by(Producto.nombre)
+        .all()
+    ):
         disp = round3(Decimal(p.stock_actual) - Decimal(p.stock_reservado_web))
         valor_costo = round2(Decimal(p.stock_actual) * Decimal(p.precio_compra))
         ws.append([
-            p.sku_interno,
-            p.nombre,
-            p.categoria.nombre if p.categoria else "",
-            p.unidad_base.abreviatura if p.unidad_base else "UND",
+            _safe_cell(p.sku_interno),
+            _safe_cell(p.nombre),
+            _safe_cell(p.categoria.nombre if p.categoria else ""),
+            _safe_cell(p.unidad_base.abreviatura if p.unidad_base else "UND"),
             float(p.stock_actual),
             float(p.stock_reservado_web),
             float(disp),

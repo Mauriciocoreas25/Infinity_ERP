@@ -77,8 +77,16 @@ document.addEventListener("DOMContentLoaded", async () => {
         const disp = Number(p.stock_disponible || 0);
         const hasCaja = p.precio_caja && Number(p.precio_caja) > 0 && Number(p.cantidad_por_empaque || 0) > 1;
         const parts = FerreteriaUI.formatPriceParts(p.precio_detalle);
-        const imgHtml = p.imagen_principal_url
-            ? `<img src="${p.imagen_principal_url}" alt="${p.nombre}" class="img-fluid" style="max-height:340px; object-fit:contain;" />`
+        const safeName = FerreteriaUI.escapeHtml(p.nombre);
+        const safeDesc = FerreteriaUI.escapeHtml(p.descripcion || "Artículo disponible en Ferretería La Carmenza.");
+        const safeCat = FerreteriaUI.escapeHtml(p.categoria_nombre);
+        const safeBrand = FerreteriaUI.escapeHtml(p.marca_nombre || "Genérica");
+        const safeSku = FerreteriaUI.escapeHtml(p.sku_interno);
+        const safeUnitName = FerreteriaUI.escapeHtml(p.unidad_base_nombre || "Unidad");
+        const safeUnitAbrev = FerreteriaUI.escapeHtml(p.unidad_base_abrev || "UND");
+        const imgUrl = FerreteriaUI.safeUrl(p.imagen_principal_url);
+        const imgHtml = imgUrl
+            ? `<img src="${FerreteriaUI.escapeHtml(imgUrl)}" alt="${safeName}" class="img-fluid" style="max-height:340px; object-fit:contain;" />`
             : `<i class="bi bi-box-seam text-secondary opacity-50" style="font-size:110px;"></i>`;
 
         box.innerHTML = `
@@ -90,21 +98,21 @@ document.addEventListener("DOMContentLoaded", async () => {
             </div>
             <div class="col-md-7">
                 <div class="d-flex gap-2 align-items-center mb-2">
-                    <span class="badge bg-primary">${p.categoria_nombre}</span>
-                    <span class="small text-muted text-uppercase fw-bold">${p.marca_nombre || "Genérica"}</span>
-                    <span class="small text-muted mono">· SKU ${p.sku_interno}</span>
+                    <span class="badge bg-primary">${safeCat}</span>
+                    <span class="small text-muted text-uppercase fw-bold">${safeBrand}</span>
+                    <span class="small text-muted mono">· SKU ${safeSku}</span>
                 </div>
-                <h1 class="h3 fw-bold text-dark mb-2">${p.nombre}</h1>
-                <p class="text-muted mb-3">${p.descripcion || "Artículo disponible en Ferretería La Carmenza."}</p>
+                <h1 class="h3 fw-bold text-dark mb-2">${safeName}</h1>
+                <p class="text-muted mb-3">${safeDesc}</p>
 
                 <div class="p-3 rounded-3 bg-light border mb-3">
                     <div class="d-flex align-items-baseline gap-2 mb-2">
                         <span id="detail-price" class="flc-price-main price-num" style="font-size:32px;">$${parts.ent}<sup>${parts.dec}</sup></span>
-                        <span id="detail-unit" class="small fw-bold text-muted">${p.unidad_base_nombre}</span>
+                        <span id="detail-unit" class="small fw-bold text-muted">${safeUnitName}</span>
                     </div>
                     ${hasCaja ? `
                     <div class="flc-pres-switch" style="max-width:340px;">
-                        <button type="button" class="active" data-detail-pres="Detalle" onclick="setPres('Detalle')">Por ${p.unidad_base_nombre}</button>
+                        <button type="button" class="active" data-detail-pres="Detalle" onclick="setPres('Detalle')">Por ${safeUnitName}</button>
                         <button type="button" data-detail-pres="Caja" onclick="setPres('Caja')">Por Caja x ${Number(p.cantidad_por_empaque)} ($${Number(p.precio_caja).toFixed(2)})</button>
                     </div>` : ""}
 
@@ -121,7 +129,7 @@ document.addEventListener("DOMContentLoaded", async () => {
                     <div class="col-sm-6">
                         <div class="p-2 rounded border bg-white">
                             <i class="bi bi-shop text-success me-1"></i>
-                            <strong>Retiro en tienda:</strong> ${disp > 0 ? `Disponible (${disp} ${p.unidad_base_abrev})` : "Agotado"}
+                            <strong>Retiro en tienda:</strong> ${disp > 0 ? `Disponible (${disp} ${safeUnitAbrev})` : "Agotado"}
                         </div>
                     </div>
                     <div class="col-sm-6">
@@ -134,7 +142,7 @@ document.addEventListener("DOMContentLoaded", async () => {
             </div>
         </div>`;
     } catch (e) {
-        box.innerHTML = `<div class="alert alert-warning mb-0">${e.message}</div>`;
+        box.innerHTML = `<div class="alert alert-warning mb-0">${FerreteriaUI.escapeHtml(e.message)}</div>`;
     }
 });
 </script>

@@ -1,22 +1,27 @@
+import os
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+DEFAULT_DEV_JWT_SECRET = "dev-secret-key-ferreteria-la-carmenza-cambiar-en-prod"
 
 
 class Settings(BaseSettings):
     APP_NAME: str = "Ferretería La Carmenza API"
     APP_ENV: str = "development"
-    DATABASE_URL: str = "sqlite:///./ferreteria_dev.db"
-
-    JWT_SECRET_KEY: str = "dev-secret-key-ferreteria-la-carmenza-cambiar-en-prod"
+    DATABASE_URL: str = "sqlite:///./ferreteria_la_carmenza.db"
+    JWT_SECRET_KEY: str = DEFAULT_DEV_JWT_SECRET
     JWT_ALGORITHM: str = "HS256"
-    JWT_EXPIRE_MINUTES: int = 480
-
-    CORS_ORIGINS: str = "*"
-
-    WOMPI_API_URL: str = "https://api.wompi.sv"
-    WOMPI_APP_ID: str = ""
-    WOMPI_API_SECRET: str = ""
-
-    # Supabase Storage para fotos de productos del E-Commerce
+    JWT_EXPIRE_MINUTES: int = 120
+    CORS_ORIGINS: str = (
+        "https://infinityerp-ecommerce-web.vercel.app,"
+        "http://localhost:5500,http://127.0.0.1:5500,"
+        "http://localhost:8080,http://127.0.0.1:8080,"
+        "http://localhost:3000,http://127.0.0.1:3000"
+    )
+    WOMPI_WEBHOOK_SECRET: str = ""
+    WEB_ORDER_RESERVATION_HOURS: int = 24
+    ALLOW_DEFAULT_SEED: bool = True
+    INITIAL_ADMIN_PASSWORD: str = ""
     SUPABASE_URL: str = ""
     SUPABASE_SERVICE_ROLE_KEY: str = ""
     SUPABASE_STORAGE_BUCKET: str = "productos"
@@ -24,10 +29,27 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     @property
+    def is_production(self) -> bool:
+        return self.APP_ENV.strip().lower() == "production"
+
+    @property
     def cors_origins_list(self) -> list[str]:
-        if self.CORS_ORIGINS.strip() == "*":
-            return ["*"]
-        return [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
+        origins = [o.strip().rstrip("/") for o in self.CORS_ORIGINS.split(",") if o.strip() and o.strip() != "*"]
+        if not origins:
+            return ["https://infinityerp-ecommerce-web.vercel.app"]
+        return origins
 
 
 settings = Settings()
+
+# C-02: Fail-closed en producción si el secreto JWT no es fuerte o usa el valor por defecto de desarrollo.
+if settings.is_production:
+    if (
+        not settings.JWT_SECRET_KEY
+        or settings.JWT_SECRET_KEY == DEFAULT_DEV_JWT_SECRET
+        or "dev-secret" in settings.JWT_SECRET_KEY
+        or len(settings.JWT_SECRET_KEY) < 32
+    ):
+        raise RuntimeError(
+            "Configuración insegura: define JWT_SECRET_KEY (>= 32 caracteres aleatorios) para APP_ENV=production."
+        )

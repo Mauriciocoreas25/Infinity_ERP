@@ -1,8 +1,8 @@
 import os
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
-from sqlalchemy import create_engine
-from sqlalchemy.orm import DeclarativeBase, sessionmaker
+from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.orm import DeclarativeBase, Query, Session, sessionmaker
 from sqlalchemy.pool import NullPool
 
 from app.core.config import settings
@@ -42,6 +42,39 @@ SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 class Base(DeclarativeBase):
     pass
+
+
+def ensure_schema_upgrades() -> None:
+    """Agrega de forma idempotente columnas de seguridad en bases ya desplegadas (Supabase/Postgres y SQLite)."""
+    inspector = inspect(engine)
+    tables = set(inspector.get_table_names())
+    dialect = engine.dialect.name
+
+    upgrades: list[tuple[str, str, str, str]] = [
+        ("usuarios", "token_version", "INTEGER NOT NULL DEFAULT 1", "INTEGER NOT NULL DEFAULT 1"),
+        ("abonos_cxc", "es_anticipo_inicial", "BOOLEAN NOT NULL DEFAULT FALSE", "BOOLEAN NOT NULL DEFAULT 0"),
+        ("pedidos_web", "reserva_expira_en", "TIMESTAMP NULL", "DATETIME NULL"),
+    ]
+
+    with engine.begin() as conn:
+        for table_name, col_name, pg_def, sqlite_def in upgrades:
+            if table_name not in tables:
+                continue
+            existing_cols = {c["name"] for c in inspector.get_columns(table_name)}
+            if col_name in existing_cols:
+                continue
+            if dialect == "postgresql":
+                conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN IF NOT EXISTS {col_name} {pg_def}"))
+            else:
+                conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {sqlite_def}"))
+
+
+def lock_query(query: Query, db: Session) -> Query:
+    """Aplica SELECT ... FOR UPDATE en motores que lo soportan (PostgreSQL/MySQL) para evitar race conditions."""
+    bind = db.get_bind()
+    if bind is not None and bind.dialect.name != "sqlite":
+        return query.with_for_update()
+    return query
 
 
 def get_db():

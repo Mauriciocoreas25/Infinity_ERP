@@ -58,9 +58,12 @@ else
         <div class="app-shell">
             <aside class="sidebar">
                 <div class="nav-section">Operación Diaria</div>
-                <NavLink class="nav-link" href="/" Match="NavLinkMatch.All">
-                    <i class="bi bi-speedometer2"></i><span>Resumen Financiero</span>
-                </NavLink>
+                @if (Api.CurrentUser?.Rol == "Admin")
+                {
+                    <NavLink class="nav-link" href="/" Match="NavLinkMatch.All">
+                        <i class="bi bi-speedometer2"></i><span>Resumen Financiero</span>
+                    </NavLink>
+                }
                 <NavLink class="nav-link" href="/pos">
                     <i class="bi bi-cash-register"></i><span>Punto de Venta</span>
                 </NavLink>
@@ -151,9 +154,9 @@ else
         StateHasChanged();
     }
 
-    private void CerrarSesion()
+    private async Task CerrarSesion()
     {
-        Api.Logout();
+        await Api.LogoutAsync();
         Nav.NavigateTo("/login");
     }
 }

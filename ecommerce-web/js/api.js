@@ -41,8 +41,9 @@ window.FerreteriaApi = {
         if (!r.ok) throw new Error(data.detail || "No se pudo registrar el pedido.");
         return data;
     },
-    async consultarSeguimiento(codigo) {
-        const r = await fetch(`${API_BASE}/web/pedidos/seguimiento/${encodeURIComponent(codigo)}`);
+    async consultarSeguimiento(codigo, telefonoUlt4) {
+        const params = new URLSearchParams({ telefono_ult4: String(telefonoUlt4 || "").trim() });
+        const r = await fetch(`${API_BASE}/web/pedidos/seguimiento/${encodeURIComponent(codigo)}?${params.toString()}`);
         const data = await r.json();
         if (!r.ok) throw new Error(data.detail || "Pedido no encontrado.");
         return data;

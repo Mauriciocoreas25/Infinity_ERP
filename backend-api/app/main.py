@@ -1,77 +1,90 @@
 from contextlib import asynccontextmanager
+import logging
+import uuid
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from app.core.config import settings
-from app.core.database import Base, SessionLocal, engine
-from app.models.models import Rol
+from app.core.database import Base, SessionLocal, engine, ensure_schema_upgrades
+from app.models import models  # noqa: F401
 from app.routers import auth, clientes_cxc, compras, cotizaciones, inventario, pos, productos, reportes, web
 from app.services.seed_service import run_seed
 
-_db_initialized = False
-
-
-def ensure_db_initialized() -> None:
-    """Inicializa tablas y datos base una sola vez por instancia (compatible con Vercel Serverless y local)."""
-    global _db_initialized
-    if _db_initialized:
-        return
-    Base.metadata.create_all(bind=engine)
-    db = SessionLocal()
-    try:
-        if db.query(Rol).count() == 0:
-            run_seed(db)
-    finally:
-        db.close()
-    _db_initialized = True
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+logger = logging.getLogger("carmenza.api")
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    ensure_db_initialized()
+    Base.metadata.create_all(bind=engine)
+    ensure_schema_upgrades()
+    db = SessionLocal()
+    try:
+        run_seed(db)
+    finally:
+        db.close()
     yield
 
 
 app = FastAPI(
     title=settings.APP_NAME,
-    version="1.0.0",
-    description="API REST para Punto de Venta y Tienda en Línea de Ferretería La Carmenza.",
+    version="1.2.0",
+    description="API REST segura para Ferretería La Carmenza: POS, Inventario Dual, Compras/CxP, CxC y E-Commerce.",
     lifespan=lifespan,
+    docs_url=None if settings.is_production else "/docs",
+    redoc_url=None if settings.is_production else "/redoc",
+    openapi_url=None if settings.is_production else "/openapi.json",
 )
 
+# A-03: CORS restrictivo con lista explícita de orígenes (sin '*' ni allow_credentials=True)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins_list,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "Accept", "X-Requested-With"],
 )
 
 
+# M-06: Middleware de cabeceras de seguridad HTTP
 @app.middleware("http")
-async def _serverless_init_middleware(request: Request, call_next):
-    ensure_db_initialized()
-    return await call_next(request)
+async def security_headers_middleware(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()"
+    if request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https":
+        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+    if request.url.path.startswith("/api/v1/auth") or request.url.path.startswith("/api/v1/reportes"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+# Manejo global de errores: nunca exponer stack traces ni errores crudos de BD al cliente
+@app.exception_handler(Exception)
+async def global_exception_handler(request: Request, exc: Exception):
+    correlation_id = str(uuid.uuid4())[:12]
+    logger.exception("Unhandled error correlation_id=%s path=%s", correlation_id, request.url.path, exc_info=exc)
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "Error interno del servidor.", "correlation_id": correlation_id},
+    )
 
 
 app.include_router(auth.router)
-app.include_router(auth.usuarios_router)
 app.include_router(productos.router)
-app.include_router(inventario.router)
 app.include_router(pos.router)
 app.include_router(cotizaciones.router)
 app.include_router(compras.router)
+app.include_router(inventario.router)
 app.include_router(clientes_cxc.router)
 app.include_router(reportes.router)
 app.include_router(web.router)
 
 
-@app.get("/", tags=["Sistema"])
-def root():
-    return {"service": settings.APP_NAME, "status": "ok", "docs": "/docs"}
-
-
 @app.get("/health", tags=["Sistema"])
 def health_check():
-    return {"status": "ok", "service": settings.APP_NAME, "env": settings.APP_ENV}
+    return {"status": "ok"}

@@ -309,9 +309,9 @@ document.addEventListener("DOMContentLoaded", async () => {
 
         // Categorías en círculos
         document.getElementById("cat-track").innerHTML = categorias.map(c => `
-            <a class="flc-cat-circle-card" href="catalogo.html?categoria=${c.id_categoria}">
-                <div class="flc-cat-circle"><i class="bi ${c.icono || 'bi-box-seam'}"></i></div>
-                <div class="flc-cat-circle-label">${c.nombre}</div>
+            <a class="flc-cat-circle-card" href="catalogo.html?categoria=${encodeURIComponent(Number(c.id_categoria) || 0)}">
+                <div class="flc-cat-circle"><i class="bi ${FerreteriaUI.safeIconClass(c.icono)}"></i></div>
+                <div class="flc-cat-circle-label">${FerreteriaUI.escapeHtml(c.nombre)}</div>
             </a>
         `).join("");
 
@@ -327,12 +327,12 @@ document.addEventListener("DOMContentLoaded", async () => {
 
         // Carrusel de Marcas
         document.getElementById("marcas-track").innerHTML = marcas.map(m => `
-            <a class="flc-brand-tile" href="catalogo.html?marca=${m.id_marca}">
-                ${m.nombre.toUpperCase()}
+            <a class="flc-brand-tile" href="catalogo.html?marca=${encodeURIComponent(Number(m.id_marca) || 0)}">
+                ${FerreteriaUI.escapeHtml((m.nombre || "").toUpperCase())}
             </a>
         `).join("");
     } catch (err) {
-        const msg = `<div class="alert alert-warning w-100">Conecta el servidor de la API en <code>${window.LA_CARMENZA_CONFIG.API_BASE_URL}</code> para cargar el catálogo en tiempo real.</div>`;
+        const msg = `<div class="alert alert-warning w-100">No se pudo conectar con el catálogo en línea en este momento. Intenta recargar en unos segundos.</div>`;
         document.getElementById("destacados-track").innerHTML = msg;
         document.getElementById("general-track").innerHTML = msg;
     }

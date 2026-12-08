@@ -30,7 +30,10 @@
                 <th>SKU / Barras</th>
                 <th>Producto</th>
                 <th>Categoría</th>
-                <th style="text-align:right;">Costo</th>
+                @if (Api.CurrentUser?.Rol == "Admin")
+                {
+                    <th style="text-align:right;">Costo</th>
+                }
                 <th style="text-align:right;">Detalle</th>
                 <th style="text-align:right;">Caja</th>
                 <th style="text-align:right;">Disponible</th>
@@ -47,7 +50,10 @@
                         @if (p.EsDestacado) { <span class="badge badge-info">Destacado Web</span> }
                     </td>
                     <td>@p.CategoriaNombre</td>
-                    <td class="num" style="text-align:right;">$@p.PrecioCompra.ToString("0.00")</td>
+                    @if (Api.CurrentUser?.Rol == "Admin")
+                    {
+                        <td class="num" style="text-align:right;">$@p.PrecioCompra.ToString("0.00")</td>
+                    }
                     <td class="num" style="text-align:right; font-weight:700;">$@p.PrecioDetalle.ToString("0.00")</td>
                     <td class="num" style="text-align:right;">@(p.PrecioCaja.HasValue ? $"${p.PrecioCaja.Value:0.00}" : "-")</td>
                     <td class="num" style="text-align:right;">

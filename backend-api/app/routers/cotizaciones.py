@@ -1,13 +1,13 @@
 from datetime import date, datetime, timedelta
 from decimal import Decimal
+import uuid
 
-from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import func
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.orm import Session
 
-from app.core.database import get_db
+from app.core.database import get_db, lock_query
 from app.core.financial import round2, round3, round4
-from app.core.security import get_current_user
+from app.core.security import get_client_ip, get_current_user
 from app.models.models import (
     ConfiguracionNegocio,
     Cotizacion,
@@ -27,7 +27,11 @@ router = APIRouter(prefix="/api/v1/cotizaciones", tags=["Cotizaciones (RF-05)"])
 
 
 @router.get("")
-def listar_cotizaciones(limit: int = 100, db: Session = Depends(get_db), _: Usuario = Depends(get_current_user)):
+def listar_cotizaciones(
+    limit: int = Query(default=100, ge=1, le=500),
+    db: Session = Depends(get_db),
+    _: Usuario = Depends(get_current_user),
+):
     rows = db.query(Cotizacion).order_by(Cotizacion.fecha_emision.desc()).limit(limit).all()
     hoy = date.today()
     resultado = []
@@ -90,11 +94,9 @@ def crear_cotizacion(
 
     total_final = round2(max(Decimal("0.00"), subtotal_bruto - Decimal(payload.descuento_global)))
     hoy_str = datetime.now().strftime("%Y%m%d")
-    correlativo = (db.query(func.count(Cotizacion.id_cotizacion)).scalar() or 0) + 1
-    num_cot = f"COT-{hoy_str}-{correlativo:04d}"
 
     cot = Cotizacion(
-        num_cotizacion=num_cot,
+        num_cotizacion=f"TMP-{uuid.uuid4().hex[:16]}",
         id_usuario=user.id_usuario,
         id_cliente=payload.id_cliente,
         cliente_nombre_libre=(payload.cliente_nombre_libre or "Consumidor Final").strip(),
@@ -107,6 +109,7 @@ def crear_cotizacion(
     )
     db.add(cot)
     db.flush()
+    cot.num_cotizacion = f"COT-{hoy_str}-{cot.id_cotizacion:05d}"
 
     for prod, item, cant_base, precio_unit, linea_sub in detalles_prep:
         db.add(
@@ -137,10 +140,11 @@ def crear_cotizacion(
 def convertir_cotizacion_a_venta(
     id_cotizacion: int,
     payload: ConvertirCotizacionRequest,
+    request: Request,
     db: Session = Depends(get_db),
     user: Usuario = Depends(get_current_user),
 ):
-    cot = db.query(Cotizacion).filter(Cotizacion.id_cotizacion == id_cotizacion).first()
+    cot = lock_query(db.query(Cotizacion).filter(Cotizacion.id_cotizacion == id_cotizacion), db).first()
     if not cot:
         raise HTTPException(status_code=404, detail="Cotización no encontrada.")
     if cot.estado != "Activa":
@@ -168,7 +172,7 @@ def convertir_cotizacion_a_venta(
         ],
     )
 
-    venta = _procesar_venta_interna(db, venta_req, user)
+    venta = _procesar_venta_interna(db, venta_req, user, origen_forzado="POS", ip_origen=get_client_ip(request))
     cot.estado = "Convertida"
     cot.id_venta_generada = venta.id_venta
     db.commit()

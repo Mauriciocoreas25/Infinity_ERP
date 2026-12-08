@@ -84,11 +84,11 @@ function renderCart() {
             <tbody>
                 ${items.map((i, idx) => `
                     <tr>
-                        <td><strong>${i.nombre}</strong><div class="small text-muted mono">${i.sku}</div></td>
-                        <td><span class="badge bg-light text-dark border">${i.presentacion}</span></td>
-                        <td class="mono">${i.cantidad}</td>
-                        <td class="text-end price-num fw-bold">$${(i.precio * i.cantidad).toFixed(2)}</td>
-                        <td><button class="btn btn-sm btn-outline-danger" onclick="FerreteriaCart.remove(${idx}); renderCart();"><i class="bi bi-trash"></i></button></td>
+                        <td><strong>${FerreteriaUI.escapeHtml(i.nombre)}</strong><div class="small text-muted mono">${FerreteriaUI.escapeHtml(i.sku)}</div></td>
+                        <td><span class="badge bg-light text-dark border">${FerreteriaUI.escapeHtml(i.presentacion)}</span></td>
+                        <td class="mono">${Number(i.cantidad)}</td>
+                        <td class="text-end price-num fw-bold">$${(Number(i.precio) * Number(i.cantidad)).toFixed(2)}</td>
+                        <td><button class="btn btn-sm btn-outline-danger" onclick="FerreteriaCart.remove(${Number(idx)}); renderCart();"><i class="bi bi-trash"></i></button></td>
                     </tr>
                 `).join("")}
             </tbody>
@@ -106,10 +106,12 @@ document.getElementById("pedido-form").addEventListener("submit", async e => {
     const items = FerreteriaCart.getItems();
     if (items.length === 0) { alert("Agrega al menos un producto al carrito."); return; }
 
+    const telRaw = document.getElementById("c-tel").value.trim();
+    const ult4 = telRaw.replace(/\D+/g, "").slice(-4);
     try {
         const res = await FerreteriaApi.crearPedido({
             cliente_nombre: document.getElementById("c-nombre").value.trim(),
-            cliente_telefono: document.getElementById("c-tel").value.trim(),
+            cliente_telefono: telRaw,
             tipo_entrega: document.getElementById("c-entrega").value,
             direccion_entrega: document.getElementById("c-dir").value.trim() || null,
             metodo_pago: document.getElementById("c-pago").value,
@@ -121,9 +123,9 @@ document.getElementById("pedido-form").addEventListener("submit", async e => {
         box.classList.remove("d-none");
         box.innerHTML = `<div class="alert alert-success p-4 shadow-sm">
             <h3 class="h4 fw-bold"><i class="bi bi-check-circle-fill me-2"></i>Pedido registrado con éxito</h3>
-            <p class="mb-2">Tu código de seguimiento es: <strong class="fs-4 mono">${res.codigo_pedido}</strong></p>
-            <p class="mb-3">Total: <strong>$${Number(res.total).toFixed(2)}</strong> (Envío: $${Number(res.costo_envio).toFixed(2)}) · Estado: <strong>${res.estado_pedido}</strong></p>
-            <a class="btn btn-carmenza-blue" href="seguimiento.html?codigo=${encodeURIComponent(res.codigo_pedido)}">Ver Seguimiento del Pedido</a>
+            <p class="mb-2">Tu código de seguimiento es: <strong class="fs-4 mono">${FerreteriaUI.escapeHtml(res.codigo_pedido)}</strong></p>
+            <p class="mb-3">Total: <strong>$${Number(res.total).toFixed(2)}</strong> (Envío: $${Number(res.costo_envio).toFixed(2)}) · Estado: <strong>${FerreteriaUI.escapeHtml(res.estado_pedido)}</strong></p>
+            <a class="btn btn-carmenza-blue" href="seguimiento.html?codigo=${encodeURIComponent(res.codigo_pedido)}&ult4=${encodeURIComponent(ult4)}">Ver Seguimiento del Pedido</a>
         </div>`;
     } catch (err) {
         alert(err.message);

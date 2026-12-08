@@ -37,6 +37,7 @@ class Usuario(Base):
     clave_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     id_rol: Mapped[int] = mapped_column(ForeignKey("roles.id_rol"), nullable=False)
     estado: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    token_version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     fecha_creacion: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), nullable=False)
     ultimo_acceso: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
@@ -188,7 +189,7 @@ class KardexInventario(Base):
     saldo_anterior: Mapped[Decimal] = mapped_column(Numeric(18, 3), nullable=False)
     saldo_resultante: Mapped[Decimal] = mapped_column(Numeric(18, 3), nullable=False)
     observacion: Mapped[str | None] = mapped_column(String(300), nullable=True)
-    fecha_hora: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), nullable=False)
+    fecha_hora: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, server_default=func.now(), nullable=False)
 
     producto: Mapped[Producto] = relationship("Producto")
 
@@ -207,7 +208,7 @@ class Compra(Base):
     total: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=Decimal("0.00"), nullable=False)
     estado: Mapped[str] = mapped_column(String(20), default="Completada", nullable=False)
     observaciones: Mapped[str | None] = mapped_column(String(300), nullable=True)
-    fecha_compra: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), nullable=False)
+    fecha_compra: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, server_default=func.now(), nullable=False)
 
     proveedor: Mapped[Proveedor] = relationship("Proveedor")
     detalles: Mapped[list["DetalleCompra"]] = relationship("DetalleCompra", back_populates="compra")
@@ -329,7 +330,7 @@ class MovimientoCaja(Base):
     tipo: Mapped[str] = mapped_column(String(20), nullable=False)
     monto: Mapped[Decimal] = mapped_column(Numeric(18, 2), nullable=False)
     motivo: Mapped[str] = mapped_column(String(300), nullable=False)
-    fecha_hora: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), nullable=False)
+    fecha_hora: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, server_default=func.now(), nullable=False)
 
 
 class Venta(Base):
@@ -354,7 +355,7 @@ class Venta(Base):
     estado: Mapped[str] = mapped_column(String(20), default="Completada", nullable=False)
     motivo_anulacion: Mapped[str | None] = mapped_column(String(300), nullable=True)
     id_usuario_anula: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id_usuario"), nullable=True)
-    fecha_hora: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), nullable=False)
+    fecha_hora: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, server_default=func.now(), nullable=False)
 
     detalles: Mapped[list["DetalleVenta"]] = relationship("DetalleVenta", back_populates="venta")
     cliente: Mapped[Cliente] = relationship("Cliente")
@@ -435,7 +436,8 @@ class PedidoWeb(Base):
     estado_pedido: Mapped[str] = mapped_column(String(20), default="Nuevo", nullable=False)
     id_venta: Mapped[int | None] = mapped_column(ForeignKey("ventas.id_venta"), nullable=True)
     notas_cliente: Mapped[str | None] = mapped_column(String(400), nullable=True)
-    fecha_creacion: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), nullable=False)
+    reserva_expira_en: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    fecha_creacion: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, server_default=func.now(), nullable=False)
     fecha_actualizacion: Mapped[datetime] = mapped_column(
         DateTime, server_default=func.now(), onupdate=func.now(), nullable=False
     )
@@ -513,7 +515,7 @@ class Merma(Base):
     costo_total: Mapped[Decimal] = mapped_column(Numeric(18, 2), nullable=False)
     tipo: Mapped[str] = mapped_column(String(30), default="Averia", nullable=False)
     motivo: Mapped[str] = mapped_column(String(300), nullable=False)
-    fecha_hora: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), nullable=False)
+    fecha_hora: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, server_default=func.now(), nullable=False)
 
     producto: Mapped[Producto] = relationship("Producto")
 
@@ -546,4 +548,19 @@ class AbonoCxc(Base):
     metodo_pago: Mapped[str] = mapped_column(String(25), default="Efectivo", nullable=False)
     referencia: Mapped[str | None] = mapped_column(String(100), nullable=True)
     notas: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    es_anticipo_inicial: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    fecha_hora: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), nullable=False)
+
+
+class BitacoraAuditoria(Base):
+    __tablename__ = "bitacora_auditoria"
+
+    id_bitacora: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    id_usuario: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id_usuario"), nullable=True)
+    usuario_nombre: Mapped[str] = mapped_column(String(80), nullable=False)
+    accion: Mapped[str] = mapped_column(String(60), nullable=False)
+    entidad: Mapped[str] = mapped_column(String(60), nullable=False)
+    id_entidad: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    detalle_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    ip_origen: Mapped[str | None] = mapped_column(String(64), nullable=True)
     fecha_hora: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), nullable=False)

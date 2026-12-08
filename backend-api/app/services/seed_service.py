@@ -3,6 +3,7 @@ import re
 
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.security import hash_password
 from app.models.models import (
     Categoria,
@@ -38,29 +39,34 @@ def run_seed(db: Session) -> None:
             db.add(Rol(id_rol=rid, nombre=nombre, descripcion=desc, estado=True))
     db.flush()
 
-    # 2. Usuarios iniciales (Admin y Cajero demo)
+    # 2. Usuarios iniciales (en producción solo si existe INITIAL_ADMIN_PASSWORD o ALLOW_DEFAULT_SEED)
     if not db.query(Usuario).filter(Usuario.usuario_nombre == "admin").first():
-        db.add(
-            Usuario(
-                nombre_completo="Claudia Carolina Araujo Márquez",
-                usuario_nombre="admin",
-                correo="admin@ferreterialacarmenza.com",
-                clave_hash=hash_password("Admin2026*"),
-                id_rol=1,
-                estado=True,
+        admin_pwd = settings.INITIAL_ADMIN_PASSWORD.strip()
+        if not admin_pwd and (not settings.is_production or settings.ALLOW_DEFAULT_SEED):
+            admin_pwd = "Admin2026*"
+        if admin_pwd:
+            db.add(
+                Usuario(
+                    nombre_completo="Claudia Carolina Araujo Márquez",
+                    usuario_nombre="admin",
+                    correo="admin@ferreterialacarmenza.com",
+                    clave_hash=hash_password(admin_pwd),
+                    id_rol=1,
+                    estado=True,
+                )
             )
-        )
-    if not db.query(Usuario).filter(Usuario.usuario_nombre == "cajero").first():
-        db.add(
-            Usuario(
-                nombre_completo="Caja Mostrador Principal",
-                usuario_nombre="cajero",
-                correo="caja@ferreterialacarmenza.com",
-                clave_hash=hash_password("Cajero2026*"),
-                id_rol=2,
-                estado=True,
+    if not settings.is_production and settings.ALLOW_DEFAULT_SEED:
+        if not db.query(Usuario).filter(Usuario.usuario_nombre == "cajero").first():
+            db.add(
+                Usuario(
+                    nombre_completo="Caja Mostrador Principal",
+                    usuario_nombre="cajero",
+                    correo="caja@ferreterialacarmenza.com",
+                    clave_hash=hash_password("Cajero2026*"),
+                    id_rol=2,
+                    estado=True,
+                )
             )
-        )
 
     # 3. Configuración Ferretería La Carmenza
     if not db.query(ConfiguracionNegocio).filter(ConfiguracionNegocio.id_configuracion == 1).first():

@@ -2,6 +2,30 @@
 window.FerreteriaUI = {
     productCache: {},
 
+    escapeHtml(value) {
+        return String(value ?? "")
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;")
+            .replace(/'/g, "&#39;");
+    },
+
+    safeUrl(url) {
+        if (!url) return "";
+        try {
+            const parsed = new URL(String(url), window.location.origin);
+            return (parsed.protocol === "https:" || parsed.protocol === "http:") ? parsed.href : "";
+        } catch {
+            return "";
+        }
+    },
+
+    safeIconClass(icon, fallback = "bi-box-seam") {
+        const s = String(icon ?? "").trim();
+        return /^bi-[a-z0-9-]+$/i.test(s) ? s : fallback;
+    },
+
     renderHeader(activePage = "inicio") {
         const mount = document.getElementById("site-header");
         if (!mount) return;
@@ -80,7 +104,6 @@ window.FerreteriaUI = {
             </nav>
         </header>`;
 
-        // Buscador global -> redirige al catálogo filtrado
         const form = document.getElementById("global-search-form");
         if (form) {
             form.addEventListener("submit", e => {
@@ -90,7 +113,6 @@ window.FerreteriaUI = {
             });
         }
 
-        // Toggle Mega-Menú
         const btn = document.getElementById("btn-megamenu");
         const panel = document.getElementById("megamenu-panel");
         if (btn && panel) {
@@ -110,12 +132,16 @@ window.FerreteriaUI = {
         if (!panel) return;
         try {
             const cats = await FerreteriaApi.getCategorias();
-            panel.innerHTML = cats.map(c => `
-                <a class="flc-megamenu-item" href="catalogo.html?categoria=${c.id_categoria}">
-                    <span><i class="bi ${c.icono || 'bi-box'} text-primary me-2"></i>${c.nombre}</span>
+            panel.innerHTML = cats.map(c => {
+                const cid = Number(c.id_categoria) || 0;
+                const icon = this.safeIconClass(c.icono, "bi-box");
+                const nombre = this.escapeHtml(c.nombre);
+                return `
+                <a class="flc-megamenu-item" href="catalogo.html?categoria=${encodeURIComponent(cid)}">
+                    <span><i class="bi ${icon} text-primary me-2"></i>${nombre}</span>
                     <i class="bi bi-chevron-right small text-muted"></i>
-                </a>
-            `).join("");
+                </a>`;
+            }).join("");
         } catch {
             panel.innerHTML = `<div class="p-3 small text-muted">No se pudieron cargar los departamentos.</div>`;
         }
@@ -188,42 +214,48 @@ window.FerreteriaUI = {
     },
 
     renderProductCard(p, wrapperClass = "") {
-        this.productCache[p.id_producto] = p;
-        const pid = p.id_producto;
+        const pid = Number(p.id_producto) || 0;
+        this.productCache[pid] = p;
         const disp = Number(p.stock_disponible || 0);
         const hasCaja = p.precio_caja && Number(p.precio_caja) > 0 && Number(p.cantidad_por_empaque || 0) > 1;
         const parts = this.formatPriceParts(p.precio_detalle);
-        const imgHtml = p.imagen_principal_url
-            ? `<img src="${p.imagen_principal_url}" alt="${p.nombre}" loading="lazy" />`
+        const safeName = this.escapeHtml(p.nombre);
+        const safeBrand = this.escapeHtml(p.marca_nombre || "Genérica");
+        const safeSku = this.escapeHtml(p.sku_interno);
+        const safeUnitName = this.escapeHtml(p.unidad_base_nombre || "Unidad");
+        const safeUnitAbrev = this.escapeHtml(p.unidad_base_abrev || "UND");
+        const imgUrl = this.safeUrl(p.imagen_principal_url);
+        const imgHtml = imgUrl
+            ? `<img src="${this.escapeHtml(imgUrl)}" alt="${safeName}" loading="lazy" />`
             : `<i class="bi bi-box-seam text-secondary opacity-50" style="font-size:48px;"></i>`;
 
         return `
-        <div class="${wrapperClass}">
+        <div class="${this.escapeHtml(wrapperClass)}">
             <article class="flc-prod-card" data-prod-card="${pid}" data-pres="Detalle">
-                <a class="flc-prod-imgbox" href="producto.html?slug=${encodeURIComponent(p.slug)}">
+                <a class="flc-prod-imgbox" href="producto.html?slug=${encodeURIComponent(p.slug || "")}">
                     ${imgHtml}
                     ${p.es_destacado ? `<span class="badge bg-danger position-absolute top-0 start-0 m-2" style="font-size:10px;">DESTACADO</span>` : ""}
                     ${hasCaja ? `<span class="badge bg-warning text-dark position-absolute top-0 end-0 m-2" style="font-size:10px;">CAJA DISP.</span>` : ""}
                 </a>
 
-                <a class="flc-prod-title" href="producto.html?slug=${encodeURIComponent(p.slug)}">${p.nombre}</a>
+                <a class="flc-prod-title" href="producto.html?slug=${encodeURIComponent(p.slug || "")}">${safeName}</a>
 
                 <div class="flc-prod-meta">
-                    <span class="text-uppercase fw-semibold">${p.marca_nombre || "Genérica"}</span>
+                    <span class="text-uppercase fw-semibold">${safeBrand}</span>
                     &nbsp;·&nbsp;
-                    <span class="mono">SKU ${p.sku_interno}</span>
+                    <span class="mono">SKU ${safeSku}</span>
                 </div>
 
                 <div class="mt-auto">
                     <div class="d-flex align-items-baseline flex-wrap">
                         <span class="flc-price-main price-num" data-price-el="${pid}">$${parts.ent}<sup>${parts.dec}</sup></span>
-                        <span class="flc-price-unit" data-unit-el="${pid}">${p.unidad_base_abrev}</span>
+                        <span class="flc-price-unit" data-unit-el="${pid}">${safeUnitAbrev}</span>
                     </div>
 
                     ${hasCaja ? `
                     <div class="flc-pres-switch">
                         <button type="button" class="active" onclick="FerreteriaUI.setCardPres(${pid}, 'Detalle', this)">
-                            ${p.unidad_base_nombre}
+                            ${safeUnitName}
                         </button>
                         <button type="button" onclick="FerreteriaUI.setCardPres(${pid}, 'Caja', this)">
                             Caja x ${Number(p.cantidad_por_empaque)} ($${Number(p.precio_caja).toFixed(2)})
@@ -248,7 +280,7 @@ window.FerreteriaUI = {
                     <div class="flc-fulfill-list">
                         <div class="flc-fulfill-row">
                             <i class="bi bi-shop ${disp > 0 ? 'text-success' : 'text-danger'}"></i>
-                            <span>Retiro en tienda: <strong class="${disp > 0 ? 'text-success' : 'text-danger'}">${disp > 0 ? `Disponible (${disp} ${p.unidad_base_abrev})` : 'No disponible'}</strong></span>
+                            <span>Retiro en tienda: <strong class="${disp > 0 ? 'text-success' : 'text-danger'}">${disp > 0 ? `Disponible (${disp} ${safeUnitAbrev})` : 'No disponible'}</strong></span>
                         </div>
                         <div class="flc-fulfill-row">
                             <i class="bi bi-truck text-primary"></i>
@@ -275,7 +307,7 @@ window.FerreteriaUI = {
         const priceEl = card.querySelector(`[data-price-el="${pid}"]`);
         const unitEl = card.querySelector(`[data-unit-el="${pid}"]`);
         if (priceEl) priceEl.innerHTML = `$${parts.ent}<sup>${parts.dec}</sup>`;
-        if (unitEl) unitEl.textContent = pres === "Caja" ? "CAJA" : p.unidad_base_abrev;
+        if (unitEl) unitEl.textContent = pres === "Caja" ? "CAJA" : (p.unidad_base_abrev || "UND");
     },
 
     stepQty(pid, delta) {
@@ -313,7 +345,10 @@ window.FerreteriaUI = {
         }
         const el = document.createElement("div");
         el.className = "bg-dark text-white px-4 py-2 rounded-pill shadow-lg small fw-semibold mb-2";
-        el.innerHTML = `<i class="bi bi-check-circle-fill text-warning me-2"></i>${msg}`;
+        const icon = document.createElement("i");
+        icon.className = "bi bi-check-circle-fill text-warning me-2";
+        el.appendChild(icon);
+        el.appendChild(document.createTextNode(String(msg ?? "")));
         box.appendChild(el);
         setTimeout(() => el.remove(), 2600);
     }

@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.Json;
 using FerreteriaLaCarmenza.Core.DTOs;
 using Microsoft.Data.Sqlite;
@@ -5,10 +7,12 @@ using Microsoft.Data.Sqlite;
 namespace FerreteriaLaCarmenza.Infrastructure.Offline;
 
 /// <summary>
-/// Espejo local SQLite para catálogo y cola de contingencia offline (US-20 / RNF-03).
+/// Espejo local SQLite para catálogo y cola de contingencia offline (US-20 / RNF-03)
+/// con protección en reposo mediante Windows DPAPI (CryptProtectData).
 /// </summary>
 public sealed class OfflineSyncDatabase
 {
+    private const string EncPrefix = "DPAPI:";
     private readonly string _connectionString;
 
     public OfflineSyncDatabase(string? dbPath = null)
@@ -49,13 +53,63 @@ public sealed class OfflineSyncDatabase
         cmd.ExecuteNonQuery();
     }
 
-    public void GuardarEspejoCatalogo(IEnumerable<ProductoDto> productos)
+    private static string ProtectString(string plain)
+    {
+        if (!OperatingSystem.IsWindows()) return plain;
+        try
+        {
+            var plainBytes = Encoding.UTF8.GetBytes(plain);
+            var protectedBytes = WindowsDpapi.Protect(plainBytes);
+            return EncPrefix + Convert.ToBase64String(protectedBytes);
+        }
+        catch
+        {
+            return plain;
+        }
+    }
+
+    private static string UnprotectString(string stored)
+    {
+        if (!stored.StartsWith(EncPrefix, StringComparison.Ordinal)) return stored;
+        if (!OperatingSystem.IsWindows()) return stored;
+        var cipherBytes = Convert.FromBase64String(stored[EncPrefix.Length..]);
+        var plainBytes = WindowsDpapi.Unprotect(cipherBytes);
+        return Encoding.UTF8.GetString(plainBytes);
+    }
+
+    public void GuardarEspejoCatalogo(IEnumerable<ProductoDto> productos, bool incluirCosto = false)
     {
         using var conn = new SqliteConnection(_connectionString);
         conn.Open();
         using var tx = conn.BeginTransaction();
         foreach (var p in productos)
         {
+            var safeProd = incluirCosto ? p : new ProductoDto
+            {
+                IdProducto = p.IdProducto,
+                SkuInterno = p.SkuInterno,
+                CodigoBarras = p.CodigoBarras,
+                Nombre = p.Nombre,
+                CategoriaNombre = p.CategoriaNombre,
+                MarcaNombre = p.MarcaNombre,
+                UnidadBaseNombre = p.UnidadBaseNombre,
+                UnidadBaseAbrev = p.UnidadBaseAbrev,
+                UnidadEmpaqueNombre = p.UnidadEmpaqueNombre,
+                EsGranel = p.EsGranel,
+                CantidadPorEmpaque = p.CantidadPorEmpaque,
+                PrecioCompra = 0m,
+                PrecioDetalle = p.PrecioDetalle,
+                PrecioCaja = p.PrecioCaja,
+                StockActual = p.StockActual,
+                StockReservadoWeb = p.StockReservadoWeb,
+                StockDisponible = p.StockDisponible,
+                StockMinimo = p.StockMinimo,
+                EstadoStock = p.EstadoStock,
+                ImagenPrincipalUrl = p.ImagenPrincipalUrl,
+                EsDestacado = p.EsDestacado,
+                VisibleWeb = p.VisibleWeb
+            };
+
             using var cmd = conn.CreateCommand();
             cmd.Transaction = tx;
             cmd.CommandText = """
@@ -68,11 +122,11 @@ public sealed class OfflineSyncDatabase
                     payload_json = excluded.payload_json,
                     updated_at = excluded.updated_at;
                 """;
-            cmd.Parameters.AddWithValue("$id", p.IdProducto);
-            cmd.Parameters.AddWithValue("$sku", p.SkuInterno);
-            cmd.Parameters.AddWithValue("$bar", (object?)p.CodigoBarras ?? DBNull.Value);
-            cmd.Parameters.AddWithValue("$nom", p.Nombre);
-            cmd.Parameters.AddWithValue("$json", JsonSerializer.Serialize(p));
+            cmd.Parameters.AddWithValue("$id", safeProd.IdProducto);
+            cmd.Parameters.AddWithValue("$sku", safeProd.SkuInterno);
+            cmd.Parameters.AddWithValue("$bar", (object?)safeProd.CodigoBarras ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$nom", safeProd.Nombre);
+            cmd.Parameters.AddWithValue("$json", ProtectString(JsonSerializer.Serialize(safeProd)));
             cmd.Parameters.AddWithValue("$now", DateTime.Now.ToString("O"));
             cmd.ExecuteNonQuery();
         }
@@ -101,8 +155,16 @@ public sealed class OfflineSyncDatabase
         using var reader = cmd.ExecuteReader();
         while (reader.Read())
         {
-            var prod = JsonSerializer.Deserialize<ProductoDto>(reader.GetString(0));
-            if (prod is not null) result.Add(prod);
+            try
+            {
+                var json = UnprotectString(reader.GetString(0));
+                var prod = JsonSerializer.Deserialize<ProductoDto>(json);
+                if (prod is not null) result.Add(prod);
+            }
+            catch
+            {
+                // Ignorar registro corrupto o cifrado por otro usuario de Windows
+            }
         }
         return result;
     }
@@ -118,7 +180,7 @@ public sealed class OfflineSyncDatabase
             VALUES ($uuid, $json, 'PENDIENTE', $ticket, $now);
             """;
         cmd.Parameters.AddWithValue("$uuid", venta.UuidOperacion);
-        cmd.Parameters.AddWithValue("$json", JsonSerializer.Serialize(venta));
+        cmd.Parameters.AddWithValue("$json", ProtectString(JsonSerializer.Serialize(venta)));
         cmd.Parameters.AddWithValue("$ticket", localTicket);
         cmd.Parameters.AddWithValue("$now", DateTime.Now.ToString("O"));
         cmd.ExecuteNonQuery();
@@ -135,8 +197,16 @@ public sealed class OfflineSyncDatabase
         using var reader = cmd.ExecuteReader();
         while (reader.Read())
         {
-            var item = JsonSerializer.Deserialize<CrearVentaRequestDto>(reader.GetString(0));
-            if (item is not null) list.Add(item);
+            try
+            {
+                var json = UnprotectString(reader.GetString(0));
+                var item = JsonSerializer.Deserialize<CrearVentaRequestDto>(json);
+                if (item is not null) list.Add(item);
+            }
+            catch
+            {
+                // Ignorar registro no descifrable
+            }
         }
         return list;
     }
@@ -159,5 +229,88 @@ public sealed class OfflineSyncDatabase
         cmd.Parameters.AddWithValue("$now", DateTime.Now.ToString("O"));
         cmd.Parameters.AddWithValue("$uuid", uuidOperacion);
         cmd.ExecuteNonQuery();
+    }
+
+    private static class WindowsDpapi
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        private struct DATA_BLOB
+        {
+            public int cbData;
+            public IntPtr pbData;
+        }
+
+        [DllImport("crypt32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern bool CryptProtectData(
+            ref DATA_BLOB pDataIn,
+            string? szDataDescr,
+            IntPtr pOptionalEntropy,
+            IntPtr pvReserved,
+            IntPtr pPromptStruct,
+            int dwFlags,
+            out DATA_BLOB pDataOut);
+
+        [DllImport("crypt32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern bool CryptUnprotectData(
+            ref DATA_BLOB pDataIn,
+            IntPtr ppszDataDescr,
+            IntPtr pOptionalEntropy,
+            IntPtr pvReserved,
+            IntPtr pPromptStruct,
+            int dwFlags,
+            out DATA_BLOB pDataOut);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern IntPtr LocalFree(IntPtr hMem);
+
+        public static byte[] Protect(byte[] data)
+        {
+            var inBlob = new DATA_BLOB { cbData = data.Length, pbData = Marshal.AllocHGlobal(data.Length) };
+            try
+            {
+                Marshal.Copy(data, 0, inBlob.pbData, data.Length);
+                if (!CryptProtectData(ref inBlob, "LaCarmenzaPOS", IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, 0, out var outBlob))
+                    throw new InvalidOperationException("No se pudo cifrar el registro con Windows DPAPI.");
+                try
+                {
+                    var result = new byte[outBlob.cbData];
+                    Marshal.Copy(outBlob.pbData, result, 0, outBlob.cbData);
+                    return result;
+                }
+                finally
+                {
+                    LocalFree(outBlob.pbData);
+                }
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(inBlob.pbData);
+            }
+        }
+
+        public static byte[] Unprotect(byte[] data)
+        {
+            var inBlob = new DATA_BLOB { cbData = data.Length, pbData = Marshal.AllocHGlobal(data.Length) };
+            try
+            {
+                Marshal.Copy(data, 0, inBlob.pbData, data.Length);
+                if (!CryptUnprotectData(ref inBlob, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, 0, out var outBlob))
+                    throw new InvalidOperationException("No se pudo descifrar el registro con Windows DPAPI.");
+                try
+                {
+                    var result = new byte[outBlob.cbData];
+                    Marshal.Copy(outBlob.pbData, result, 0, outBlob.cbData);
+                    return result;
+                }
+                finally
+                {
+                    LocalFree(outBlob.pbData);
+                }
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(inBlob.pbData);
+            }
+        }
     }
 }

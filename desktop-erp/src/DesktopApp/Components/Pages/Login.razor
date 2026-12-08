@@ -30,8 +30,8 @@
             @if (_mostrarServidor)
             {
                 <div>
-                    <label style="font-size:11.5px; font-weight:700; color:var(--text-muted);">Dirección del Servidor</label>
-                    <input class="input mono" style="margin-top:4px;" @bind="Api.BaseUrl" />
+                    <label style="font-size:11.5px; font-weight:700; color:var(--text-muted);">Dirección del Servidor (HTTPS)</label>
+                    <input class="input mono" style="margin-top:4px;" @bind="_serverUrl" />
                 </div>
             }
             <div>
@@ -54,8 +54,14 @@
     private string _usuario = "";
     private string _clave = "";
     private string _error = "";
+    private string _serverUrl = "";
     private bool _cargando;
     private bool _mostrarServidor;
+
+    protected override void OnInitialized()
+    {
+        _serverUrl = Api.BaseUrl;
+    }
 
     private async Task OnKeyDown(KeyboardEventArgs e)
     {
@@ -65,11 +71,18 @@
     private async Task Ingresar()
     {
         _error = "";
+        var urlClean = (_serverUrl ?? "").Trim().TrimEnd('/');
+        if (!ApiClientService.IsValidServerUrl(urlClean))
+        {
+            _error = "URL de servidor rechazada: solo se permite HTTPS (o localhost en pruebas).";
+            return;
+        }
+        Api.BaseUrl = urlClean;
         _cargando = true;
         var (ok, err) = await Api.LoginAsync(_usuario.Trim(), _clave);
         _cargando = false;
 
         if (!ok) { _error = err; return; }
-        Nav.NavigateTo("/");
+        Nav.NavigateTo(Api.CurrentUser?.Rol == "Admin" ? "/" : "/pos");
     }
 }
