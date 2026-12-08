@@ -260,7 +260,46 @@ class ResolverCambioPrecioIn(StrictInModel):
     motivo: str | None = Field(default=None, max_length=300)
 
 
-# === E-COMMERCE PEDIDOS WEB ===
+# === E-COMMERCE CUENTA DE CLIENTE (DTE-READY) Y PEDIDOS WEB ===
+class ClienteRegistroWebIn(StrictInModel):
+    nombre: str = Field(..., min_length=3, max_length=150)
+    nombre_comercial: str | None = Field(default=None, max_length=150)
+    correo: str = Field(..., min_length=5, max_length=150)
+    clave: str = Field(..., min_length=10, max_length=72)
+    telefono: str = Field(..., min_length=7, max_length=25)
+    es_contribuyente: bool = False
+    tipo_documento_mh: Literal["13", "36", "02", "03", "37"] | None = "13"
+    documento: str | None = Field(default=None, max_length=30)
+    nrc: str | None = Field(default=None, max_length=25)
+    cod_actividad: str | None = Field(default=None, max_length=10)
+    desc_actividad: str | None = Field(default=None, max_length=200)
+    cod_departamento: str | None = Field(default="14", max_length=4)
+    cod_municipio: str | None = Field(default="20", max_length=4)
+    direccion: str | None = Field(default=None, max_length=300)
+
+
+class ClienteLoginWebIn(StrictInModel):
+    correo: str = Field(..., min_length=5, max_length=150)
+    clave: str = Field(..., min_length=1, max_length=72)
+
+
+class ClientePerfilUpdateIn(StrictInModel):
+    nombre: str | None = Field(default=None, min_length=3, max_length=150)
+    nombre_comercial: str | None = Field(default=None, max_length=150)
+    telefono: str | None = Field(default=None, min_length=7, max_length=25)
+    es_contribuyente: bool | None = None
+    tipo_documento_mh: Literal["13", "36", "02", "03", "37"] | None = None
+    documento: str | None = Field(default=None, max_length=30)
+    nrc: str | None = Field(default=None, max_length=25)
+    cod_actividad: str | None = Field(default=None, max_length=10)
+    desc_actividad: str | None = Field(default=None, max_length=200)
+    cod_departamento: str | None = Field(default=None, max_length=4)
+    cod_municipio: str | None = Field(default=None, max_length=4)
+    direccion: str | None = Field(default=None, max_length=300)
+    clave_actual: str | None = Field(default=None, max_length=72)
+    nueva_clave: str | None = Field(default=None, min_length=10, max_length=72)
+
+
 class ItemPedidoWebIn(StrictInModel):
     id_producto: int = Field(..., ge=1)
     presentacion: Literal["Detalle", "Caja"] = "Detalle"
@@ -268,9 +307,10 @@ class ItemPedidoWebIn(StrictInModel):
 
 
 class CrearPedidoWebRequest(StrictInModel):
-    cliente_nombre: str = Field(..., min_length=2, max_length=150)
-    cliente_telefono: str = Field(..., min_length=7, max_length=25)
+    cliente_nombre: str | None = Field(default=None, min_length=2, max_length=150)
+    cliente_telefono: str | None = Field(default=None, min_length=7, max_length=25)
     cliente_correo: str | None = Field(default=None, max_length=150)
+    tipo_comprobante: Literal["Factura", "CCF"] = "Factura"
     tipo_entrega: Literal["RetiroTienda", "EnvioDomicilio"] = "RetiroTienda"
     direccion_entrega: str | None = Field(default=None, max_length=300)
     referencia_ubicacion: str | None = Field(default=None, max_length=250)

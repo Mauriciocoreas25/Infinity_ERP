@@ -12,11 +12,30 @@ from pydantic import ValidationError
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
+from app.core.catalogos_mh import (
+    ACTIVIDADES_ECONOMICAS_MH,
+    DEPARTAMENTOS_MH,
+    MUNICIPIOS_MH,
+    TIPOS_DOCUMENTO_MH,
+    get_desc_actividad,
+    is_valid_depto_muni,
+)
 from app.core.config import settings
 from app.core.database import get_db, lock_query
 from app.core.financial import desglosar_iva_incluido, round2, round3, round4
-from app.core.security import enforce_rate_limit, get_client_ip, get_current_user, is_admin
+from app.core.security import (
+    create_access_token,
+    enforce_rate_limit,
+    get_client_ip,
+    get_current_cliente,
+    get_current_user,
+    hash_password,
+    is_admin,
+    validate_password_strength,
+    verify_password_constant_time,
+)
 from app.models.models import (
+    Cliente,
     ConfiguracionNegocio,
     DetallePedidoWeb,
     DetalleVenta,
@@ -29,16 +48,22 @@ from app.models.models import (
 from app.routers.productos import map_producto_web
 from app.schemas.schemas import (
     ActualizarEstadoPedidoWebIn,
+    ClienteLoginWebIn,
+    ClientePerfilUpdateIn,
+    ClienteRegistroWebIn,
     CrearPedidoWebRequest,
     ProductoWebOut,
     WompiWebhookIn,
 )
 from app.services.audit_service import registrar_auditoria
+from app.services.dte_service import preparar_dte_venta, transmitir_dte_si_habilitado
 
-router = APIRouter(prefix="/api/v1", tags=["E-Commerce y Pedidos Web"])
+router = APIRouter(prefix="/api/v1", tags=["E-Commerce, Cuentas de Cliente y Pedidos Web"])
+
+EMAIL_REGEX = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
-def _only_digits(val: str) -> str:
+def _only_digits(val: str | None) -> str:
     return re.sub(r"\D+", "", val or "")
 
 
@@ -50,6 +75,60 @@ def _mask_name(full_name: str) -> str:
     for p in parts[:3]:
         masked.append(p[0].upper() + "***" if len(p) > 1 else p[0].upper() + "*")
     return " ".join(masked)
+
+
+def _map_cliente_perfil(c: Cliente) -> dict:
+    return {
+        "id_cliente": c.id_cliente,
+        "nombre": c.nombre,
+        "nombre_comercial": c.nombre_comercial,
+        "correo": c.correo,
+        "telefono": c.telefono,
+        "es_contribuyente": c.es_contribuyente,
+        "tipo_documento_mh": c.tipo_documento_mh,
+        "documento": c.documento,
+        "nrc": c.nrc,
+        "cod_actividad": c.cod_actividad,
+        "desc_actividad": c.desc_actividad or c.giro,
+        "cod_departamento": c.cod_departamento,
+        "cod_municipio": c.cod_municipio,
+        "direccion": c.direccion,
+        "fecha_registro_web": c.fecha_registro_web,
+    }
+
+
+def _validar_datos_fiscales_mh(
+    es_contribuyente: bool,
+    tipo_doc_mh: str | None,
+    documento: str | None,
+    nrc: str | None,
+    cod_actividad: str | None,
+    cod_depto: str | None,
+    cod_muni: str | None,
+    direccion: str | None,
+) -> None:
+    if cod_depto or cod_muni:
+        if not is_valid_depto_muni(cod_depto, cod_muni):
+            raise HTTPException(
+                status_code=400,
+                detail="Departamento o municipio inválido según catálogo oficial de El Salvador (CAT-012/CAT-013).",
+            )
+
+    doc_digits = _only_digits(documento)
+    if doc_digits and tipo_doc_mh == "13" and len(doc_digits) != 9:
+        raise HTTPException(status_code=400, detail="El DUI debe contener exactamente 9 dígitos.")
+    if doc_digits and tipo_doc_mh == "36" and len(doc_digits) not in (9, 14):
+        raise HTTPException(status_code=400, detail="El NIT debe contener 9 o 14 dígitos.")
+
+    if es_contribuyente:
+        if not doc_digits or len(doc_digits) not in (9, 14):
+            raise HTTPException(status_code=400, detail="Para Crédito Fiscal (CCF) debes ingresar un NIT o DUI homologado válido.")
+        if not _only_digits(nrc):
+            raise HTTPException(status_code=400, detail="Para Crédito Fiscal (CCF) el número de NRC es obligatorio.")
+        if not (cod_actividad or "").strip():
+            raise HTTPException(status_code=400, detail="Para Crédito Fiscal (CCF) debes seleccionar tu actividad económica (CAT-019).")
+        if not is_valid_depto_muni(cod_depto, cod_muni) or not (direccion or "").strip():
+            raise HTTPException(status_code=400, detail="Para Crédito Fiscal (CCF) debes completar departamento, municipio y dirección fiscal.")
 
 
 def _liberar_reservas_vencidas(db: Session) -> int:
@@ -94,6 +173,19 @@ def _liberar_reservas_vencidas(db: Session) -> int:
     return len(vencidos)
 
 
+# =============================================================================
+# CATÁLOGOS OFICIALES HACIENDA SV & CONFIGURACIÓN PÚBLICA
+# =============================================================================
+@router.get("/web/catalogos-mh")
+def catalogos_hacienda():
+    return {
+        "departamentos": DEPARTAMENTOS_MH,
+        "municipios": MUNICIPIOS_MH,
+        "tipos_documento": TIPOS_DOCUMENTO_MH,
+        "actividades_economicas": ACTIVIDADES_ECONOMICAS_MH,
+    }
+
+
 @router.get("/web/config-publica")
 def config_publica(db: Session = Depends(get_db)):
     cfg = db.query(ConfiguracionNegocio).filter(ConfiguracionNegocio.id_configuracion == 1).first()
@@ -115,6 +207,233 @@ def config_publica(db: Session = Depends(get_db)):
     }
 
 
+# =============================================================================
+# AUTENTICACIÓN Y MI CUENTA DE CLIENTES E-COMMERCE (SCOPE='cliente')
+# =============================================================================
+@router.post("/web/auth/registro", status_code=201)
+def registrar_cliente_web(
+    payload: ClienteRegistroWebIn,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    enforce_rate_limit(request, bucket="web_client_register", max_requests=6, window_seconds=60)
+
+    correo = payload.correo.strip().lower()
+    if not EMAIL_REGEX.match(correo):
+        raise HTTPException(status_code=400, detail="Ingresa un correo electrónico válido.")
+    if len(_only_digits(payload.telefono)) < 7:
+        raise HTTPException(status_code=400, detail="Ingresa un número de teléfono válido (al menos 7 dígitos).")
+
+    validate_password_strength(payload.clave)
+
+    if db.query(Cliente).filter(Cliente.correo == correo).first():
+        raise HTTPException(status_code=409, detail="Ya existe una cuenta registrada con este correo electrónico.")
+
+    tipo_doc_mh = payload.tipo_documento_mh or ("36" if payload.es_contribuyente else "13")
+    _validar_datos_fiscales_mh(
+        es_contribuyente=payload.es_contribuyente,
+        tipo_doc_mh=tipo_doc_mh,
+        documento=payload.documento,
+        nrc=payload.nrc,
+        cod_actividad=payload.cod_actividad,
+        cod_depto=payload.cod_departamento,
+        cod_muni=payload.cod_municipio,
+        direccion=payload.direccion,
+    )
+
+    desc_act = get_desc_actividad(payload.cod_actividad, payload.desc_actividad)
+    tipo_legacy = "NIT" if tipo_doc_mh == "36" else ("DUI" if tipo_doc_mh == "13" else "ConsumidorFinal")
+
+    cli = Cliente(
+        nombre=payload.nombre.strip(),
+        nombre_comercial=payload.nombre_comercial.strip() if payload.nombre_comercial else None,
+        tipo_documento=tipo_legacy,
+        tipo_documento_mh=tipo_doc_mh if payload.documento else None,
+        documento=payload.documento.strip() if payload.documento else None,
+        nrc=payload.nrc.strip() if payload.nrc else None,
+        giro=desc_act,
+        cod_actividad=payload.cod_actividad.strip() if payload.cod_actividad else None,
+        desc_actividad=desc_act,
+        cod_departamento=payload.cod_departamento,
+        cod_municipio=payload.cod_municipio,
+        es_contribuyente=payload.es_contribuyente,
+        telefono=payload.telefono.strip(),
+        correo=correo,
+        direccion=payload.direccion.strip() if payload.direccion else None,
+        clave_hash=hash_password(payload.clave),
+        token_version=1,
+        fecha_registro_web=datetime.now(),
+        permite_credito=False,
+        limite_credito=Decimal("0.00"),
+        estado=True,
+    )
+    db.add(cli)
+    db.flush()
+    registrar_auditoria(
+        db,
+        None,
+        "REGISTRO_CLIENTE_WEB",
+        "Cliente",
+        cli.id_cliente,
+        {"correo": cli.correo, "es_contribuyente": cli.es_contribuyente},
+        ip_origen=get_client_ip(request),
+    )
+    db.commit()
+    db.refresh(cli)
+
+    token = create_access_token(
+        {"sub": str(cli.id_cliente), "tv": int(cli.token_version), "scope": "cliente"}
+    )
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "cliente": _map_cliente_perfil(cli),
+    }
+
+
+@router.post("/web/auth/login")
+def login_cliente_web(
+    payload: ClienteLoginWebIn,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    enforce_rate_limit(request, bucket="web_client_login", max_requests=12, window_seconds=60)
+
+    correo = payload.correo.strip().lower()
+    cli = db.query(Cliente).filter(Cliente.correo == correo, Cliente.clave_hash.isnot(None)).first()
+    clave_ok = verify_password_constant_time(payload.clave, cli.clave_hash if cli else None)
+    if not cli or not cli.estado or not clave_ok:
+        raise HTTPException(status_code=401, detail="Correo o contraseña incorrectos.")
+
+    token = create_access_token(
+        {"sub": str(cli.id_cliente), "tv": int(cli.token_version), "scope": "cliente"}
+    )
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "cliente": _map_cliente_perfil(cli),
+    }
+
+
+@router.post("/web/auth/logout")
+def logout_cliente_web(
+    db: Session = Depends(get_db),
+    cliente: Cliente = Depends(get_current_cliente),
+):
+    cliente.token_version = int(cliente.token_version) + 1
+    db.commit()
+    return {"message": "Sesión de cliente cerrada correctamente."}
+
+
+@router.get("/web/mi-cuenta/perfil")
+def obtener_perfil_cliente(cliente: Cliente = Depends(get_current_cliente)):
+    return _map_cliente_perfil(cliente)
+
+
+@router.put("/web/mi-cuenta/perfil")
+def actualizar_perfil_cliente(
+    payload: ClientePerfilUpdateIn,
+    db: Session = Depends(get_db),
+    cliente: Cliente = Depends(get_current_cliente),
+):
+    es_contrib = payload.es_contribuyente if payload.es_contribuyente is not None else cliente.es_contribuyente
+    tipo_doc = payload.tipo_documento_mh if payload.tipo_documento_mh is not None else cliente.tipo_documento_mh
+    documento = payload.documento.strip() if payload.documento is not None else cliente.documento
+    nrc = payload.nrc.strip() if payload.nrc is not None else cliente.nrc
+    cod_act = payload.cod_actividad.strip() if payload.cod_actividad is not None else cliente.cod_actividad
+    cod_depto = payload.cod_departamento if payload.cod_departamento is not None else cliente.cod_departamento
+    cod_muni = payload.cod_municipio if payload.cod_municipio is not None else cliente.cod_municipio
+    direccion = payload.direccion.strip() if payload.direccion is not None else cliente.direccion
+
+    _validar_datos_fiscales_mh(
+        es_contribuyente=es_contrib,
+        tipo_doc_mh=tipo_doc,
+        documento=documento,
+        nrc=nrc,
+        cod_actividad=cod_act,
+        cod_depto=cod_depto,
+        cod_muni=cod_muni,
+        direccion=direccion,
+    )
+
+    if payload.nombre is not None:
+        cliente.nombre = payload.nombre.strip()
+    if payload.nombre_comercial is not None:
+        cliente.nombre_comercial = payload.nombre_comercial.strip() or None
+    if payload.telefono is not None:
+        if len(_only_digits(payload.telefono)) < 7:
+            raise HTTPException(status_code=400, detail="Teléfono inválido.")
+        cliente.telefono = payload.telefono.strip()
+
+    cliente.es_contribuyente = es_contrib
+    cliente.tipo_documento_mh = tipo_doc if documento else None
+    cliente.tipo_documento = "NIT" if tipo_doc == "36" else ("DUI" if tipo_doc == "13" else "ConsumidorFinal")
+    cliente.documento = documento or None
+    cliente.nrc = nrc or None
+    cliente.cod_actividad = cod_act or None
+    desc_act = get_desc_actividad(cod_act, payload.desc_actividad if payload.desc_actividad is not None else cliente.desc_actividad)
+    cliente.desc_actividad = desc_act
+    cliente.giro = desc_act
+    cliente.cod_departamento = cod_depto
+    cliente.cod_municipio = cod_muni
+    cliente.direccion = direccion or None
+
+    if payload.nueva_clave:
+        if not payload.clave_actual or not verify_password_constant_time(payload.clave_actual, cliente.clave_hash):
+            raise HTTPException(status_code=400, detail="La contraseña actual es incorrecta.")
+        validate_password_strength(payload.nueva_clave)
+        cliente.clave_hash = hash_password(payload.nueva_clave)
+        cliente.token_version = int(cliente.token_version) + 1
+
+    db.commit()
+    db.refresh(cliente)
+    return {"message": "Perfil actualizado correctamente.", "cliente": _map_cliente_perfil(cliente)}
+
+
+@router.get("/web/mi-cuenta/pedidos")
+def listar_mis_pedidos_web(
+    db: Session = Depends(get_db),
+    cliente: Cliente = Depends(get_current_cliente),
+):
+    """Anti-IDOR estricto: devuelve únicamente los pedidos pertenecientes al cliente autenticado."""
+    rows = (
+        db.query(PedidoWeb)
+        .filter(PedidoWeb.id_cliente == cliente.id_cliente)
+        .order_by(PedidoWeb.fecha_creacion.desc())
+        .limit(100)
+        .all()
+    )
+    return [
+        {
+            "id_pedido_web": p.id_pedido_web,
+            "codigo_pedido": p.codigo_pedido,
+            "tipo_comprobante": p.tipo_comprobante,
+            "tipo_entrega": p.tipo_entrega,
+            "direccion_entrega": p.direccion_entrega,
+            "metodo_pago": p.metodo_pago,
+            "estado_pago": p.estado_pago,
+            "estado_pedido": p.estado_pedido,
+            "subtotal": p.subtotal,
+            "costo_envio": p.costo_envio,
+            "total": p.total,
+            "fecha_creacion": p.fecha_creacion,
+            "items": [
+                {
+                    "producto": d.producto.nombre if d.producto else "",
+                    "presentacion": d.presentacion,
+                    "cantidad": d.cantidad,
+                    "subtotal": d.subtotal,
+                }
+                for d in p.detalles
+            ],
+        }
+        for p in rows
+    ]
+
+
+# =============================================================================
+# CATÁLOGO PÚBLICO Y PEDIDOS WEB AUTENTICADOS
+# =============================================================================
 @router.get("/web/catalogo", response_model=list[ProductoWebOut])
 def catalogo_web(
     q: str | None = Query(default=None, max_length=120),
@@ -155,21 +474,36 @@ def crear_pedido_web(
     payload: CrearPedidoWebRequest,
     request: Request,
     db: Session = Depends(get_db),
+    cliente: Cliente = Depends(get_current_cliente),
 ):
-    """Crea un pedido online, valida teléfono, aplica rate limiting y reserva stock con expiración (TTL)."""
-    enforce_rate_limit(request, bucket="web_create_order", max_requests=8, window_seconds=60)
+    """
+    Opción 1 (Máxima seguridad): Exige cuenta de cliente autenticada para evitar pedidos falsos
+    y vincular el expediente fiscal DTE (Factura 01 o CCF 03) desde el momento de la compra.
+    """
+    enforce_rate_limit(request, bucket=f"web_create_order_{cliente.id_cliente}", max_requests=8, window_seconds=60)
 
-    if len(_only_digits(payload.cliente_telefono)) < 7:
-        raise HTTPException(status_code=400, detail="Ingresa un número de teléfono válido (al menos 7 dígitos).")
+    nombre_final = (payload.cliente_nombre or cliente.nombre).strip()
+    telefono_final = (payload.cliente_telefono or cliente.telefono or "").strip()
+    correo_final = (payload.cliente_correo or cliente.correo or "").strip().lower() or None
+    direccion_final = (payload.direccion_entrega or cliente.direccion or "").strip() or None
 
-    if payload.tipo_entrega == "EnvioDomicilio" and not (payload.direccion_entrega or "").strip():
+    if len(_only_digits(telefono_final)) < 7:
+        raise HTTPException(status_code=400, detail="Actualiza tu teléfono (mínimo 7 dígitos) para confirmar el pedido.")
+
+    if payload.tipo_entrega == "EnvioDomicilio" and not direccion_final:
         raise HTTPException(status_code=400, detail="Para envío a domicilio debes indicar la dirección exacta.")
+
+    if payload.tipo_comprobante == "CCF":
+        if not cliente.es_contribuyente or not cliente.nrc or not cliente.documento or not cliente.cod_actividad:
+            raise HTTPException(
+                status_code=400,
+                detail="Para solicitar Crédito Fiscal (CCF) completa tus datos de contribuyente (NIT, NRC y actividad económica) en Mi Cuenta.",
+            )
 
     _liberar_reservas_vencidas(db)
 
     cfg = db.query(ConfiguracionNegocio).filter(ConfiguracionNegocio.id_configuracion == 1).first()
 
-    # M-04: Bloqueo de filas de productos en orden ascendente por id para evitar condiciones de carrera
     prod_ids = sorted({it.id_producto for it in payload.items})
     prods_rows = (
         lock_query(
@@ -228,18 +562,19 @@ def crear_pedido_web(
 
     total = round2(subtotal + costo_envio)
 
-    # A-05 & M-04: Código impredecible criptográfico y libre de colisiones
     hoy_str = datetime.now().strftime("%Y%m%d")
     codigo = f"WEB-{hoy_str}-{secrets.token_hex(4).upper()}"
     expira_en = datetime.now() + timedelta(hours=settings.WEB_ORDER_RESERVATION_HOURS)
 
     pedido = PedidoWeb(
         codigo_pedido=codigo,
-        cliente_nombre=payload.cliente_nombre.strip(),
-        cliente_telefono=payload.cliente_telefono.strip(),
-        cliente_correo=payload.cliente_correo.strip() if payload.cliente_correo else None,
+        id_cliente=cliente.id_cliente,
+        cliente_nombre=nombre_final,
+        cliente_telefono=telefono_final,
+        cliente_correo=correo_final,
         tipo_entrega=payload.tipo_entrega,
-        direccion_entrega=payload.direccion_entrega.strip() if payload.direccion_entrega else None,
+        tipo_comprobante=payload.tipo_comprobante,
+        direccion_entrega=direccion_final,
         referencia_ubicacion=payload.referencia_ubicacion.strip() if payload.referencia_ubicacion else None,
         metodo_pago=payload.metodo_pago,
         subtotal=round2(subtotal),
@@ -272,6 +607,7 @@ def crear_pedido_web(
     return {
         "id_pedido_web": pedido.id_pedido_web,
         "codigo_pedido": pedido.codigo_pedido,
+        "tipo_comprobante": pedido.tipo_comprobante,
         "subtotal": pedido.subtotal,
         "costo_envio": pedido.costo_envio,
         "total": pedido.total,
@@ -288,7 +624,6 @@ def seguimiento_pedido_web(
     telefono_ult4: str = Query(..., min_length=4, max_length=4, pattern=r"^\d{4}$"),
     db: Session = Depends(get_db),
 ):
-    """A-05: Exige últimos 4 dígitos del teléfono del comprador y enmascara el nombre para prevenir IDOR/PII leak."""
     enforce_rate_limit(request, bucket="web_tracking", max_requests=20, window_seconds=60)
 
     pedido = db.query(PedidoWeb).filter(PedidoWeb.codigo_pedido == codigo_pedido.strip().upper()).first()
@@ -302,6 +637,7 @@ def seguimiento_pedido_web(
     return {
         "codigo_pedido": pedido.codigo_pedido,
         "cliente_nombre": _mask_name(pedido.cliente_nombre),
+        "tipo_comprobante": pedido.tipo_comprobante,
         "tipo_entrega": pedido.tipo_entrega,
         "metodo_pago": pedido.metodo_pago,
         "estado_pago": pedido.estado_pago,
@@ -335,6 +671,7 @@ def listar_pedidos_web(db: Session = Depends(get_db), _: Usuario = Depends(get_c
             "codigo_pedido": p.codigo_pedido,
             "cliente_nombre": p.cliente_nombre,
             "cliente_telefono": p.cliente_telefono,
+            "tipo_comprobante": p.tipo_comprobante,
             "tipo_entrega": p.tipo_entrega,
             "metodo_pago": p.metodo_pago,
             "estado_pago": p.estado_pago,
@@ -362,7 +699,6 @@ def actualizar_estado_pedido_web(
     if estado_anterior in ("Entregado", "Cancelado"):
         raise HTTPException(status_code=400, detail=f"El pedido ya está en estado final '{estado_anterior}'.")
 
-    # A-06: Solo Admin puede modificar manualmente el estado_pago (ej. confirmar transferencia o reembolso)
     if payload.estado_pago is not None and payload.estado_pago != pedido.estado_pago:
         if not is_admin(user):
             raise HTTPException(
@@ -383,7 +719,6 @@ def actualizar_estado_pedido_web(
     )
     pmap = {p.id_producto: p for p in prods}
 
-    # Cancelación -> libera stock reservado
     if payload.estado_pedido == "Cancelado":
         for det in pedido.detalles:
             prod = pmap.get(det.id_producto)
@@ -395,16 +730,16 @@ def actualizar_estado_pedido_web(
             )
         pedido.estado_pedido = "Cancelado"
 
-    # Entregado -> consolida venta oficial, descuenta stock_actual y libera stock_reservado_web
     elif payload.estado_pedido == "Entregado":
         subtotal_neto, iva = desglosar_iva_incluido(Decimal(pedido.total))
         hoy_str = datetime.now().strftime("%Y%m%d")
+        tipo_doc = pedido.tipo_comprobante if pedido.tipo_comprobante in ("Factura", "CCF") else "Factura"
 
         venta = Venta(
             uuid_operacion=str(uuid.uuid4()),
             num_comprobante=f"TMP-{uuid.uuid4().hex[:16]}",
             origen="WEB",
-            tipo_comprobante="Ticket",
+            tipo_comprobante=tipo_doc,
             metodo_pago="Transferencia" if pedido.metodo_pago == "Transferencia" else (
                 "Wompi" if pedido.metodo_pago == "Wompi" else "Efectivo"
             ),
@@ -420,8 +755,8 @@ def actualizar_estado_pedido_web(
         )
         db.add(venta)
         db.flush()
-        num_comp = f"WEB-{hoy_str}-{venta.id_venta:05d}"
-        venta.num_comprobante = num_comp
+        venta.num_comprobante = f"WEB-{hoy_str}-{venta.id_venta:05d}"
+        preparar_dte_venta(db, venta)
 
         for det in pedido.detalles:
             prod = pmap.get(det.id_producto)
@@ -462,6 +797,8 @@ def actualizar_estado_pedido_web(
                 )
             )
 
+        db.flush()
+        transmitir_dte_si_habilitado(db, venta)
         pedido.id_venta = venta.id_venta
         pedido.estado_pedido = "Entregado"
         pedido.estado_pago = "Pagado"
@@ -474,7 +811,12 @@ def actualizar_estado_pedido_web(
         "ACTUALIZAR_PEDIDO_WEB",
         "PedidoWeb",
         pedido.id_pedido_web,
-        {"codigo": pedido.codigo_pedido, "estado_anterior": estado_anterior, "estado_nuevo": pedido.estado_pedido, "estado_pago": pedido.estado_pago},
+        {
+            "codigo": pedido.codigo_pedido,
+            "estado_anterior": estado_anterior,
+            "estado_nuevo": pedido.estado_pedido,
+            "estado_pago": pedido.estado_pago,
+        },
         ip_origen=get_client_ip(request),
     )
     db.commit()
@@ -493,9 +835,6 @@ async def webhook_wompi(
     x_wompi_signature: str | None = Header(default=None),
     db: Session = Depends(get_db),
 ):
-    """
-    C-01: Webhook Wompi El Salvador autenticado con firma HMAC-SHA256 sobre el payload crudo.
-    """
     enforce_rate_limit(request, bucket="wompi_webhook", max_requests=30, window_seconds=60)
 
     secret = settings.WOMPI_WEBHOOK_SECRET.strip()

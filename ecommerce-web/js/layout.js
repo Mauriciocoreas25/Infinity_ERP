@@ -26,6 +26,13 @@ window.FerreteriaUI = {
         return /^bi-[a-z0-9-]+$/i.test(s) ? s : fallback;
     },
 
+    _accountLabel() {
+        const cli = window.FerreteriaAuth ? window.FerreteriaAuth.getCliente() : null;
+        if (!cli || !cli.nombre) return "Ingresar";
+        const first = String(cli.nombre).trim().split(/\s+/)[0] || "Mi Cuenta";
+        return this.escapeHtml(first.slice(0, 14));
+    },
+
     renderHeader(activePage = "inicio") {
         const mount = document.getElementById("site-header");
         if (!mount) return;
@@ -63,9 +70,13 @@ window.FerreteriaUI = {
                         </div>
 
                         <div class="col-lg-3 d-flex justify-content-lg-end justify-content-between align-items-center gap-1">
+                            <a class="flc-util-link" href="cuenta.html" title="Mi Cuenta">
+                                <i class="bi bi-person-circle"></i>
+                                <span class="d-none d-xl-inline">${this._accountLabel()}</span>
+                            </a>
                             <a class="flc-util-link" href="seguimiento.html" title="Rastrear pedido">
                                 <i class="bi bi-truck"></i>
-                                <span class="d-none d-xl-inline">Seguir Pedido</span>
+                                <span class="d-none d-xxl-inline">Seguir</span>
                             </a>
                             <a class="flc-cart-btn" href="checkout.html">
                                 <i class="bi bi-cart3 fs-6"></i>
@@ -169,10 +180,10 @@ window.FerreteriaUI = {
 
                     <div class="col-lg-3 col-md-6">
                         <h5>Atención al Cliente</h5>
+                        <a href="cuenta.html">Mi Cuenta y Mis Pedidos</a>
                         <a href="catalogo.html">Catálogo en Línea</a>
                         <a href="seguimiento.html">Seguimiento de Pedido</a>
                         <a href="checkout.html">Mi Carrito de Compras</a>
-                        <a href="catalogo.html?solo_caja=1">Precios por Caja Cerrada</a>
                     </div>
 
                     <div class="col-lg-3 col-md-6">

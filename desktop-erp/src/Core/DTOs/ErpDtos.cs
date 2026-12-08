@@ -293,12 +293,37 @@ public sealed class ClienteDto
 {
     [JsonPropertyName("id_cliente")] public int IdCliente { get; set; }
     [JsonPropertyName("nombre")] public string Nombre { get; set; } = string.Empty;
+    [JsonPropertyName("nombre_comercial")] public string? NombreComercial { get; set; }
     [JsonPropertyName("tipo_documento")] public string TipoDocumento { get; set; } = "DUI";
+    [JsonPropertyName("tipo_documento_mh")] public string? TipoDocumentoMh { get; set; } = "13";
     [JsonPropertyName("documento")] public string? Documento { get; set; }
+    [JsonPropertyName("nrc")] public string? Nrc { get; set; }
+    [JsonPropertyName("cod_actividad")] public string? CodActividad { get; set; }
+    [JsonPropertyName("desc_actividad")] public string? DescActividad { get; set; }
+    [JsonPropertyName("cod_departamento")] public string? CodDepartamento { get; set; } = "14";
+    [JsonPropertyName("cod_municipio")] public string? CodMunicipio { get; set; } = "20";
+    [JsonPropertyName("es_contribuyente")] public bool EsContribuyente { get; set; }
     [JsonPropertyName("telefono")] public string? Telefono { get; set; }
+    [JsonPropertyName("correo")] public string? Correo { get; set; }
+    [JsonPropertyName("direccion")] public string? Direccion { get; set; }
+    [JsonPropertyName("tiene_cuenta_web")] public bool TieneCuentaWeb { get; set; }
     [JsonPropertyName("permite_credito")] public bool PermiteCredito { get; set; }
     [JsonPropertyName("limite_credito")] public decimal LimiteCredito { get; set; }
     [JsonPropertyName("dias_credito")] public int DiasCredito { get; set; } = 30;
+}
+
+public sealed class CatalogoMhItemDto
+{
+    [JsonPropertyName("codigo")] public string Codigo { get; set; } = string.Empty;
+    [JsonPropertyName("nombre")] public string Nombre { get; set; } = string.Empty;
+}
+
+public sealed class CatalogosMhDto
+{
+    [JsonPropertyName("departamentos")] public List<CatalogoMhItemDto> Departamentos { get; set; } = new();
+    [JsonPropertyName("municipios")] public Dictionary<string, List<CatalogoMhItemDto>> Municipios { get; set; } = new();
+    [JsonPropertyName("tipos_documento")] public List<CatalogoMhItemDto> TiposDocumento { get; set; } = new();
+    [JsonPropertyName("actividades_economicas")] public List<CatalogoMhItemDto> ActividadesEconomicas { get; set; } = new();
 }
 
 public sealed class CxcResumenDto

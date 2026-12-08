@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
+from app.core.catalogos_mh import get_desc_actividad, is_valid_depto_muni
 from app.core.database import get_db, lock_query
 from app.core.financial import round2
 from app.core.security import get_client_ip, get_current_user, is_admin
@@ -18,9 +19,16 @@ class ClienteIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     nombre: str = Field(..., min_length=2, max_length=150)
+    nombre_comercial: str | None = Field(default=None, max_length=150)
     tipo_documento: Literal["ConsumidorFinal", "DUI", "NIT"] = "DUI"
+    tipo_documento_mh: Literal["13", "36", "02", "03", "37"] | None = None
     documento: str | None = Field(default=None, max_length=30)
     nrc: str | None = Field(default=None, max_length=25)
+    cod_actividad: str | None = Field(default=None, max_length=10)
+    desc_actividad: str | None = Field(default=None, max_length=200)
+    cod_departamento: str | None = Field(default=None, max_length=4)
+    cod_municipio: str | None = Field(default=None, max_length=4)
+    es_contribuyente: bool = False
     telefono: str | None = Field(default=None, max_length=25)
     correo: str | None = Field(default=None, max_length=150)
     direccion: str | None = Field(default=None, max_length=300)
@@ -45,11 +53,20 @@ def listar_clientes(db: Session = Depends(get_db), _: Usuario = Depends(get_curr
         {
             "id_cliente": c.id_cliente,
             "nombre": c.nombre,
+            "nombre_comercial": c.nombre_comercial,
             "tipo_documento": c.tipo_documento,
+            "tipo_documento_mh": c.tipo_documento_mh,
             "documento": c.documento,
+            "nrc": c.nrc,
+            "cod_actividad": c.cod_actividad,
+            "desc_actividad": c.desc_actividad or c.giro,
+            "cod_departamento": c.cod_departamento,
+            "cod_municipio": c.cod_municipio,
+            "es_contribuyente": c.es_contribuyente,
             "telefono": c.telefono,
             "correo": c.correo,
             "direccion": c.direccion,
+            "tiene_cuenta_web": c.clave_hash is not None,
             "permite_credito": c.permite_credito,
             "limite_credito": c.limite_credito,
             "dias_credito": c.dias_credito,
@@ -65,15 +82,37 @@ def crear_cliente(
     db: Session = Depends(get_db),
     user: Usuario = Depends(get_current_user),
 ):
+    if (payload.cod_departamento or payload.cod_municipio) and not is_valid_depto_muni(
+        payload.cod_departamento, payload.cod_municipio
+    ):
+        raise HTTPException(status_code=400, detail="Departamento o municipio inválido (CAT-012/CAT-013).")
+
+    correo_clean = payload.correo.strip().lower() if payload.correo and payload.correo.strip() else None
+    if correo_clean and db.query(Cliente).filter(Cliente.correo == correo_clean).first():
+        raise HTTPException(status_code=409, detail="Ya existe un cliente registrado con ese correo electrónico.")
+
+    tipo_doc_mh = payload.tipo_documento_mh
+    if not tipo_doc_mh and payload.documento:
+        tipo_doc_mh = "36" if payload.tipo_documento == "NIT" else ("13" if payload.tipo_documento == "DUI" else None)
+
+    desc_act = get_desc_actividad(payload.cod_actividad, payload.desc_actividad)
     permite = payload.permite_credito and is_admin(user)
     cli = Cliente(
         nombre=payload.nombre.strip(),
+        nombre_comercial=payload.nombre_comercial.strip() if payload.nombre_comercial else None,
         tipo_documento=payload.tipo_documento,
-        documento=payload.documento,
-        nrc=payload.nrc,
-        telefono=payload.telefono,
-        correo=payload.correo,
-        direccion=payload.direccion,
+        tipo_documento_mh=tipo_doc_mh,
+        documento=payload.documento.strip() if payload.documento else None,
+        nrc=payload.nrc.strip() if payload.nrc else None,
+        giro=desc_act,
+        cod_actividad=payload.cod_actividad.strip() if payload.cod_actividad else None,
+        desc_actividad=desc_act,
+        cod_departamento=payload.cod_departamento,
+        cod_municipio=payload.cod_municipio,
+        es_contribuyente=payload.es_contribuyente,
+        telefono=payload.telefono.strip() if payload.telefono else None,
+        correo=correo_clean,
+        direccion=payload.direccion.strip() if payload.direccion else None,
         permite_credito=permite,
         limite_credito=round2(payload.limite_credito) if permite else Decimal("0.00"),
         dias_credito=payload.dias_credito,
@@ -87,7 +126,7 @@ def crear_cliente(
         "CREAR_CLIENTE",
         "Cliente",
         cli.id_cliente,
-        {"nombre": cli.nombre, "permite_credito": cli.permite_credito},
+        {"nombre": cli.nombre, "es_contribuyente": cli.es_contribuyente, "permite_credito": cli.permite_credito},
         ip_origen=get_client_ip(request),
     )
     db.commit()
@@ -132,7 +171,6 @@ def registrar_abono_cxc(
         raise HTTPException(status_code=400, detail="El abono excede el saldo pendiente.")
 
     corte = db.query(CorteCaja).filter(CorteCaja.id_usuario == user.id_usuario, CorteCaja.estado == "Abierta").first()
-    # A-07: Abonos en efectivo exigen turno de caja abierto para no perder control de arqueo
     if payload.metodo_pago == "Efectivo" and not corte:
         raise HTTPException(status_code=400, detail="Debe abrir un turno de caja antes de recibir abonos en efectivo.")
 

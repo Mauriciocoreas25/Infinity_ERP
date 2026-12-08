@@ -626,7 +626,13 @@ public sealed class ApiClientService : IDisposable
         catch { return (false, "Sin conexión con el servidor."); }
     }
 
-    // === CLIENTES & CXC (RF-07) ===
+    // === CLIENTES & CXC (RF-07 + DTE HACIENDA SV) ===
+    public async Task<CatalogosMhDto> ObtenerCatalogosMhAsync()
+    {
+        try { return await _http.GetFromJsonAsync<CatalogosMhDto>($"{BaseUrl}/api/v1/web/catalogos-mh") ?? new(); }
+        catch { return new(); }
+    }
+
     public async Task<List<ClienteDto>> ObtenerClientesAsync()
     {
         try { return await _http.GetFromJsonAsync<List<ClienteDto>>($"{BaseUrl}/api/v1/clientes") ?? new(); }
@@ -637,8 +643,27 @@ public sealed class ApiClientService : IDisposable
     {
         try
         {
-            var resp = await _http.PostAsJsonAsync($"{BaseUrl}/api/v1/clientes", dto);
-            return resp.IsSuccessStatusCode ? (true, "Cliente guardado.") : (false, await ExtractErrorAsync(resp));
+            var resp = await _http.PostAsJsonAsync($"{BaseUrl}/api/v1/clientes", new
+            {
+                nombre = dto.Nombre,
+                nombre_comercial = string.IsNullOrWhiteSpace(dto.NombreComercial) ? null : dto.NombreComercial.Trim(),
+                tipo_documento = dto.TipoDocumentoMh == "36" ? "NIT" : (dto.TipoDocumentoMh == "13" ? "DUI" : "ConsumidorFinal"),
+                tipo_documento_mh = string.IsNullOrWhiteSpace(dto.Documento) ? null : (dto.TipoDocumentoMh ?? "13"),
+                documento = string.IsNullOrWhiteSpace(dto.Documento) ? null : dto.Documento.Trim(),
+                nrc = string.IsNullOrWhiteSpace(dto.Nrc) ? null : dto.Nrc.Trim(),
+                cod_actividad = string.IsNullOrWhiteSpace(dto.CodActividad) ? null : dto.CodActividad.Trim(),
+                desc_actividad = string.IsNullOrWhiteSpace(dto.DescActividad) ? null : dto.DescActividad.Trim(),
+                cod_departamento = string.IsNullOrWhiteSpace(dto.CodDepartamento) ? null : dto.CodDepartamento.Trim(),
+                cod_municipio = string.IsNullOrWhiteSpace(dto.CodMunicipio) ? null : dto.CodMunicipio.Trim(),
+                es_contribuyente = dto.EsContribuyente,
+                telefono = string.IsNullOrWhiteSpace(dto.Telefono) ? null : dto.Telefono.Trim(),
+                correo = string.IsNullOrWhiteSpace(dto.Correo) ? null : dto.Correo.Trim(),
+                direccion = string.IsNullOrWhiteSpace(dto.Direccion) ? null : dto.Direccion.Trim(),
+                permite_credito = dto.PermiteCredito,
+                limite_credito = dto.LimiteCredito,
+                dias_credito = dto.DiasCredito
+            });
+            return resp.IsSuccessStatusCode ? (true, "Cliente guardado con datos fiscales DTE.") : (false, await ExtractErrorAsync(resp));
         }
         catch { return (false, "Sin conexión con el servidor."); }
     }

@@ -54,6 +54,34 @@ def ensure_schema_upgrades() -> None:
         ("usuarios", "token_version", "INTEGER NOT NULL DEFAULT 1", "INTEGER NOT NULL DEFAULT 1"),
         ("abonos_cxc", "es_anticipo_inicial", "BOOLEAN NOT NULL DEFAULT FALSE", "BOOLEAN NOT NULL DEFAULT 0"),
         ("pedidos_web", "reserva_expira_en", "TIMESTAMP NULL", "DATETIME NULL"),
+        ("pedidos_web", "tipo_comprobante", "VARCHAR(20) NOT NULL DEFAULT 'Factura'", "VARCHAR(20) NOT NULL DEFAULT 'Factura'"),
+        # Emisor DTE Ministerio de Hacienda El Salvador
+        ("configuracion_negocio", "cod_actividad", "VARCHAR(10) NULL", "VARCHAR(10) NULL"),
+        ("configuracion_negocio", "desc_actividad", "VARCHAR(200) NULL", "VARCHAR(200) NULL"),
+        ("configuracion_negocio", "cod_departamento", "VARCHAR(4) NULL DEFAULT '14'", "VARCHAR(4) NULL DEFAULT '14'"),
+        ("configuracion_negocio", "cod_municipio", "VARCHAR(4) NULL DEFAULT '20'", "VARCHAR(4) NULL DEFAULT '20'"),
+        ("configuracion_negocio", "cod_establecimiento_mh", "VARCHAR(10) NOT NULL DEFAULT 'M001'", "VARCHAR(10) NOT NULL DEFAULT 'M001'"),
+        ("configuracion_negocio", "cod_punto_venta_mh", "VARCHAR(10) NOT NULL DEFAULT 'P001'", "VARCHAR(10) NOT NULL DEFAULT 'P001'"),
+        ("configuracion_negocio", "dte_ambiente", "VARCHAR(4) NOT NULL DEFAULT '00'", "VARCHAR(4) NOT NULL DEFAULT '00'"),
+        # Receptor DTE + Cuenta Web de Clientes
+        ("clientes", "nombre_comercial", "VARCHAR(150) NULL", "VARCHAR(150) NULL"),
+        ("clientes", "tipo_documento_mh", "VARCHAR(4) NULL", "VARCHAR(4) NULL"),
+        ("clientes", "cod_actividad", "VARCHAR(10) NULL", "VARCHAR(10) NULL"),
+        ("clientes", "desc_actividad", "VARCHAR(200) NULL", "VARCHAR(200) NULL"),
+        ("clientes", "cod_departamento", "VARCHAR(4) NULL", "VARCHAR(4) NULL"),
+        ("clientes", "cod_municipio", "VARCHAR(4) NULL", "VARCHAR(4) NULL"),
+        ("clientes", "es_contribuyente", "BOOLEAN NOT NULL DEFAULT FALSE", "BOOLEAN NOT NULL DEFAULT 0"),
+        ("clientes", "clave_hash", "VARCHAR(255) NULL", "VARCHAR(255) NULL"),
+        ("clientes", "token_version", "INTEGER NOT NULL DEFAULT 1", "INTEGER NOT NULL DEFAULT 1"),
+        ("clientes", "fecha_registro_web", "TIMESTAMP NULL", "DATETIME NULL"),
+        # Trazabilidad DTE en Ventas
+        ("ventas", "dte_tipo", "VARCHAR(4) NULL", "VARCHAR(4) NULL"),
+        ("ventas", "dte_codigo_generacion", "VARCHAR(36) NULL", "VARCHAR(36) NULL"),
+        ("ventas", "dte_numero_control", "VARCHAR(40) NULL", "VARCHAR(40) NULL"),
+        ("ventas", "dte_sello_recibido", "VARCHAR(80) NULL", "VARCHAR(80) NULL"),
+        ("ventas", "dte_estado", "VARCHAR(30) NOT NULL DEFAULT 'NO_APLICA'", "VARCHAR(30) NOT NULL DEFAULT 'NO_APLICA'"),
+        ("ventas", "dte_fecha_procesamiento", "TIMESTAMP NULL", "DATETIME NULL"),
+        ("ventas", "dte_respuesta_json", "JSON NULL", "JSON NULL"),
     ]
 
     with engine.begin() as conn:

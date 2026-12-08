@@ -160,24 +160,90 @@ def run_e2e():
         ).status_code == 200
         print("[OK] 7. Compra al crédito -> CxP + abono + Alerta de Cambio de Precio (RBAC Admin)")
 
-        # 8. Pedido Web público con código impredecible + seguimiento 2FA (ult4) + despacho (A-05, A-06)
+        # 8. Cuenta Cliente Web (Opción 1 obligatoria) + Aislamiento JWT + Pedido CCF + DTE Hacienda SV
+        # 8a. Pedido anónimo rechazado (401)
+        r_anon = client.post(
+            "/api/v1/web/pedidos",
+            json={
+                "tipo_entrega": "RetiroTienda",
+                "metodo_pago": "ContraEntrega",
+                "items": [{"id_producto": prod["id_producto"], "presentacion": "Detalle", "cantidad": "1"}],
+            },
+        )
+        assert r_anon.status_code == 401, r_anon.text
+
+        # 8b. Catálogos oficiales MH El Salvador (14 departamentos, 44 municipios)
+        cat_mh = client.get("/api/v1/web/catalogos-mh").json()
+        assert len(cat_mh["departamentos"]) == 14
+        assert sum(len(v) for v in cat_mh["municipios"].values()) == 44
+
+        # 8c. Registro Cliente 1 (Contribuyente IVA DTE-ready) y Cliente 2 (Persona Natural)
+        r_reg1 = client.post(
+            "/api/v1/web/auth/registro",
+            json={
+                "nombre": "Carlos Mendoza Constructores S.A.",
+                "nombre_comercial": "Mendoza Construcciones",
+                "correo": "carlos@constructora.sv",
+                "clave": "Carlos2026*!",
+                "telefono": "7123-4567",
+                "es_contribuyente": True,
+                "tipo_documento_mh": "36",
+                "documento": "0614-150890-101-2",
+                "nrc": "123456-7",
+                "cod_actividad": "41001",
+                "cod_departamento": "14",
+                "cod_municipio": "20",
+                "direccion": "Colonia La Carmenza, Lote 4, La Unión",
+            },
+        )
+        assert r_reg1.status_code == 201, r_reg1.text
+        carlos_headers = {"Authorization": f"Bearer {r_reg1.json()['access_token']}"}
+
+        r_reg2 = client.post(
+            "/api/v1/web/auth/registro",
+            json={
+                "nombre": "Ana López",
+                "correo": "ana@correo.sv",
+                "clave": "AnaLopez2026*!",
+                "telefono": "7888-1111",
+                "es_contribuyente": False,
+                "tipo_documento_mh": "13",
+                "documento": "04567890-1",
+                "cod_departamento": "14",
+                "cod_municipio": "20",
+                "direccion": "Barrio El Centro, La Unión",
+            },
+        )
+        assert r_reg2.status_code == 201, r_reg2.text
+        ana_headers = {"Authorization": f"Bearer {r_reg2.json()['access_token']}"}
+
+        # 8d. Aislamiento estricto de scopes: JWT de cliente JAMÁS puede llamar endpoints internos ERP
+        assert client.get("/api/v1/clientes", headers=carlos_headers).status_code == 401
+        assert client.get("/api/v1/productos", headers=carlos_headers).status_code == 401
+        assert client.get("/api/v1/ventas", headers=carlos_headers).status_code == 401
+
+        # 8e. Pedido autenticado con Crédito Fiscal (CCF 03)
         prod_pre_web = client.get("/api/v1/productos/buscar-codigo/FLC-000001", headers=admin_headers).json()
         stock_pre = float(prod_pre_web["stock_disponible"])
 
         r_web = client.post(
             "/api/v1/web/pedidos",
             json={
-                "cliente_nombre": "Carlos Mendoza",
-                "cliente_telefono": "7123-4567",
+                "tipo_comprobante": "CCF",
                 "tipo_entrega": "RetiroTienda",
                 "metodo_pago": "ContraEntrega",
                 "items": [{"id_producto": prod["id_producto"], "presentacion": "Detalle", "cantidad": "5"}],
             },
+            headers=carlos_headers,
         )
         assert r_web.status_code == 201, r_web.text
         cod_web = r_web.json()["codigo_pedido"]
         assert len(cod_web.split("-")[-1]) == 8, f"Código no aleatorio: {cod_web}"
         assert float(r_web.json()["total"]) == 7.50
+
+        # Anti-IDOR en Mis Pedidos: Carlos ve su pedido, Ana ve 0 pedidos
+        assert len(client.get("/api/v1/web/mi-cuenta/pedidos", headers=carlos_headers).json()) == 1
+        assert len(client.get("/api/v1/web/mi-cuenta/pedidos", headers=ana_headers).json()) == 0
 
         prod_mid_web = client.get("/api/v1/productos/buscar-codigo/FLC-000001", headers=admin_headers).json()
         assert float(prod_mid_web["stock_reservado_web"]) == 5.0
@@ -188,7 +254,7 @@ def run_e2e():
         assert client.get(f"/api/v1/web/pedidos/seguimiento/{cod_web}?telefono_ult4=0000").status_code == 404
         r_seg = client.get(f"/api/v1/web/pedidos/seguimiento/{cod_web}?telefono_ult4=4567")
         assert r_seg.status_code == 200 and r_seg.json()["estado_pedido"] == "Nuevo"
-        assert r_seg.json()["cliente_nombre"] == "C*** M***", r_seg.json()
+        assert r_seg.json()["cliente_nombre"] == "C*** M*** C***", r_seg.json()
 
         pedidos_int = client.get("/api/v1/pedidos-web", headers=admin_headers).json()
         # A-06: Cajero no puede forzar estado_pago="Pagado" manualmente
@@ -205,7 +271,18 @@ def run_e2e():
             headers=admin_headers,
         )
         assert r_desp.status_code == 200 and r_desp.json()["estado_pago"] == "Pagado"
-        print("[OK] 8. Pedido Web -> Código aleatorio -> Seguimiento 2FA enmascarado -> RBAC -> Despacho")
+
+        # 8f. Verificar JSON DTE oficial de Ministerio de Hacienda (CCF tipo 03) listo para transmisión
+        id_venta_web = r_desp.json()["id_venta"]
+        dte_json = client.get(f"/api/v1/ventas/{id_venta_web}/dte-preview", headers=admin_headers).json()
+        assert dte_json["identificacion"]["tipoDte"] == "03"
+        assert dte_json["identificacion"]["numeroControl"].startswith("DTE-03-M001P001-")
+        assert dte_json["receptor"]["nrc"] == "1234567"
+        assert dte_json["receptor"]["codActividad"] == "41001"
+        assert dte_json["receptor"]["direccion"]["departamento"] == "14"
+        assert dte_json["receptor"]["direccion"]["municipio"] == "20"
+        assert dte_json["resumen"]["tributos"][0]["codigo"] == "20"
+        print("[OK] 8. Registro Web + Aislamiento JWT + Pedido CCF autenticado + Anti-IDOR + JSON DTE Hacienda (03)")
 
         # 9. Corte X y Corte Z
         r_x = client.get("/api/v1/caja/resumen-x", headers=admin_headers)
@@ -278,18 +355,18 @@ def run_e2e():
         assert r_ab_no_caja.status_code == 400
         print("[OK] 12. Crédito -> CxC -> Abono protegido (A-07 anti-bypass texto y turno obligatorio)")
 
-        # 13. Webhook Wompi HMAC-SHA256 (C-01)
+        # 13. Webhook Wompi HMAC-SHA256 (C-01) usando cuenta autenticada de Cliente 2 (Ana)
         r_w2 = client.post(
             "/api/v1/web/pedidos",
             json={
-                "cliente_nombre": "Ana López",
-                "cliente_telefono": "7888-1111",
+                "tipo_comprobante": "Factura",
                 "tipo_entrega": "RetiroTienda",
                 "metodo_pago": "Wompi",
                 "items": [{"id_producto": prod["id_producto"], "presentacion": "Detalle", "cantidad": "2"}],
             },
+            headers=ana_headers,
         )
-        assert r_w2.status_code == 201
+        assert r_w2.status_code == 201, r_w2.text
         cod_w2 = r_w2.json()["codigo_pedido"]
         body_ok = json.dumps({
             "codigo_pedido": cod_w2,
@@ -537,7 +614,12 @@ def run_e2e():
             db_check.close()
         print(f"[OK] 24. Anulación cancela CxC vinculada y escribe bitacora_auditoria ({audit_count} registros)")
 
-        # 25. A-04: Rate limiting en /auth/login
+        # 25. Logout de cliente web revoca JWT inmediatamente
+        assert client.post("/api/v1/web/auth/logout", headers=ana_headers).status_code == 200
+        assert client.get("/api/v1/web/mi-cuenta/perfil", headers=ana_headers).status_code == 401
+        print("[OK] 25. Logout de cliente web revoca JWT (token_version) inmediatamente")
+
+        # 26. A-04: Rate limiting en /auth/login
         rate_limiter.reset()
         got_429 = False
         for _ in range(15):
@@ -546,12 +628,12 @@ def run_e2e():
                 got_429 = True
                 break
         assert got_429, "Rate limiter no activó HTTP 429 en /auth/login"
-        print("[OK] 25. Rate limiting activo en /auth/login (HTTP 429 confirmado)")
+        print("[OK] 26. Rate limiting activo en /auth/login (HTTP 429 confirmado)")
 
     engine.dispose()
     if os.path.exists(TEST_DB):
         os.remove(TEST_DB)
-    print("\n=== TODAS LAS 25 PRUEBAS END-TO-END Y APPSEC PASARON AL 100% ===")
+    print("\n=== TODAS LAS 26 PRUEBAS END-TO-END, DTE Y APPSEC PASARON AL 100% ===")
 
 
 if __name__ == "__main__":

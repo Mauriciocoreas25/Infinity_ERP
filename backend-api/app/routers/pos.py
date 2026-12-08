@@ -32,6 +32,7 @@ from app.schemas.schemas import (
     MovimientoCajaRequest,
 )
 from app.services.audit_service import registrar_auditoria
+from app.services.dte_service import construir_json_dte, preparar_dte_venta, transmitir_dte_si_habilitado
 
 router = APIRouter(prefix="/api/v1", tags=["POS, Caja y Sincronización Offline"])
 
@@ -452,6 +453,7 @@ def _procesar_venta_interna(
     db.flush()
     num_comp = f"{prefijo}-{hoy_str}-{venta.id_venta:05d}"
     venta.num_comprobante = num_comp
+    preparar_dte_venta(db, venta)
 
     if es_anticipo and saldo_pendiente > 0:
         cli = db.query(Cliente).filter(Cliente.id_cliente == payload.id_cliente, Cliente.estado == True).first()
@@ -571,6 +573,8 @@ def _procesar_venta_interna(
             ip_origen=ip_origen,
         )
 
+    db.flush()
+    transmitir_dte_si_habilitado(db, venta)
     db.commit()
     db.refresh(venta)
     return venta
@@ -603,6 +607,10 @@ def crear_venta(
         "monto_abonado": monto_abonado,
         "saldo_pendiente": saldo_pendiente,
         "cambio": venta.cambio,
+        "dte_tipo": venta.dte_tipo,
+        "dte_codigo_generacion": venta.dte_codigo_generacion,
+        "dte_numero_control": venta.dte_numero_control,
+        "dte_estado": venta.dte_estado,
         "fecha_hora": venta.fecha_hora,
     }
 
@@ -676,6 +684,11 @@ def obtener_detalle_venta(id_venta: int, db: Session = Depends(get_db), _: Usuar
         "cambio": v.cambio,
         "estado": v.estado,
         "motivo_anulacion": v.motivo_anulacion,
+        "dte_tipo": v.dte_tipo,
+        "dte_codigo_generacion": v.dte_codigo_generacion,
+        "dte_numero_control": v.dte_numero_control,
+        "dte_estado": v.dte_estado,
+        "dte_sello_recibido": v.dte_sello_recibido,
         "fecha_hora": v.fecha_hora,
         "detalles": [
             {
@@ -692,6 +705,19 @@ def obtener_detalle_venta(id_venta: int, db: Session = Depends(get_db), _: Usuar
             for d in v.detalles
         ],
     }
+
+
+@router.get("/ventas/{id_venta}/dte-preview")
+def previsualizar_dte_venta(
+    id_venta: int,
+    db: Session = Depends(get_db),
+    _: Usuario = Depends(require_admin),
+):
+    """Devuelve el JSON oficial del Ministerio de Hacienda SV listo para firma y transmisión."""
+    v = db.query(Venta).filter(Venta.id_venta == id_venta).first()
+    if not v:
+        raise HTTPException(status_code=404, detail="Venta no encontrada.")
+    return construir_json_dte(db, v)
 
 
 @router.post("/ventas/{id_venta}/anular")

@@ -26,15 +26,49 @@
             </div>
         </div>
         <div class="col-lg-5">
-            <form id="pedido-form" class="bg-white p-4 rounded-3 border shadow-sm">
-                <h2 class="h5 fw-bold mb-3">Datos de Entrega y Pago</h2>
+            <!-- OPCIÓN 1: EXIGE CUENTA DE CLIENTE PARA EVITAR PEDIDOS FALSOS -->
+            <div id="auth-gate-card" class="bg-white p-4 rounded-3 border shadow-sm d-none">
+                <div class="d-flex align-items-center gap-2 mb-2">
+                    <i class="bi bi-shield-lock-fill fs-4 text-primary"></i>
+                    <h2 class="h5 fw-bold mb-0" style="color:var(--flc-navy);">Inicia sesión para confirmar</h2>
+                </div>
+                <p class="small text-muted mb-3">
+                    Para proteger tu compra, emitir tu comprobante fiscal y guardar el historial de tus pedidos, necesitas iniciar sesión o crear una cuenta en menos de un minuto.
+                </p>
+                <div class="d-flex justify-content-between fs-5 fw-bold mb-3 pt-2 border-top">
+                    <span>Subtotal:</span>
+                    <span id="subtotal-gate-lbl" class="price-num" style="color:var(--flc-blue);">$0.00</span>
+                </div>
+                <div class="d-grid gap-2">
+                    <a href="cuenta.html?next=checkout.html" class="btn btn-carmenza-blue fw-bold py-2">
+                        <i class="bi bi-box-arrow-in-right me-1"></i> Iniciar Sesión
+                    </a>
+                    <a href="cuenta.html?tab=registro&next=checkout.html" class="btn btn-carmenza-yellow fw-bold py-2">
+                        <i class="bi bi-person-plus-fill me-1"></i> Crear Cuenta Nueva
+                    </a>
+                </div>
+            </div>
+
+            <form id="pedido-form" class="bg-white p-4 rounded-3 border shadow-sm d-none">
+                <div class="d-flex justify-content-between align-items-center mb-3">
+                    <h2 class="h5 fw-bold mb-0">Datos de Entrega y Pago</h2>
+                    <a href="cuenta.html" class="small text-decoration-none">Editar perfil</a>
+                </div>
+                <div id="client-banner" class="alert alert-light border py-2 px-3 small mb-3"></div>
+
                 <div class="mb-2">
-                    <label class="form-label small fw-bold">Nombre Completo *</label>
-                    <input id="c-nombre" class="form-control" required />
+                    <label class="form-label small fw-bold">Comprobante Fiscal (Hacienda DTE)</label>
+                    <select id="c-comprobante" class="form-select">
+                        <option value="Factura">Factura Electrónica — Consumidor Final (01)</option>
+                        <option value="CCF">Comprobante de Crédito Fiscal — CCF (03)</option>
+                    </select>
+                    <div id="ccf-hint" class="small text-muted mt-1 d-none">
+                        Para Crédito Fiscal debes marcar "Contribuyente IVA" y completar NIT, NRC y Actividad en <a href="cuenta.html">Mi Cuenta</a>.
+                    </div>
                 </div>
                 <div class="mb-2">
-                    <label class="form-label small fw-bold">Teléfono / WhatsApp *</label>
-                    <input id="c-tel" class="form-control" required placeholder="Ej. 7000-0000" />
+                    <label class="form-label small fw-bold">Teléfono / WhatsApp de Contacto *</label>
+                    <input id="c-tel" class="form-control mono" required placeholder="Ej. 7000-0000" />
                 </div>
                 <div class="mb-2">
                     <label class="form-label small fw-bold">Modalidad de Entrega</label>
@@ -55,6 +89,7 @@
                         <option value="Wompi">Tarjeta en Línea (Wompi El Salvador)</option>
                     </select>
                 </div>
+                <div id="checkout-error" class="alert alert-danger py-2 small d-none"></div>
                 <div class="d-flex justify-content-between fs-5 fw-bold mb-3 pt-2 border-top">
                     <span>Subtotal:</span>
                     <span id="subtotal-lbl" class="price-num" style="color:var(--flc-blue);">$0.00</span>
@@ -69,10 +104,13 @@
 
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 <script src="js/config.js"></script>
+<script src="js/auth.js"></script>
 <script src="js/api.js"></script>
 <script src="js/cart.js"></script>
 <script src="js/layout.js"></script>
 <script>
+let clienteActual = null;
+
 function renderCart() {
     const items = FerreteriaCart.getItems();
     const list = document.getElementById("cart-list");
@@ -94,24 +132,38 @@ function renderCart() {
             </tbody>
         </table>`;
     }
-    document.getElementById("subtotal-lbl").textContent = `$${FerreteriaCart.getSubtotal().toFixed(2)}`;
+    const subTxt = `$${FerreteriaCart.getSubtotal().toFixed(2)}`;
+    document.getElementById("subtotal-lbl").textContent = subTxt;
+    document.getElementById("subtotal-gate-lbl").textContent = subTxt;
 }
 
 document.getElementById("c-entrega").addEventListener("change", e => {
     document.getElementById("dir-wrap").classList.toggle("d-none", e.target.value !== "EnvioDomicilio");
 });
 
+document.getElementById("c-comprobante").addEventListener("change", e => {
+    const needsCcfData = e.target.value === "CCF" && (!clienteActual || !clienteActual.es_contribuyente || !clienteActual.nrc);
+    document.getElementById("ccf-hint").classList.toggle("d-none", !needsCcfData);
+});
+
 document.getElementById("pedido-form").addEventListener("submit", async e => {
     e.preventDefault();
+    const errBox = document.getElementById("checkout-error");
+    errBox.classList.add("d-none");
+
     const items = FerreteriaCart.getItems();
-    if (items.length === 0) { alert("Agrega al menos un producto al carrito."); return; }
+    if (items.length === 0) {
+        errBox.textContent = "Agrega al menos un producto al carrito.";
+        errBox.classList.remove("d-none");
+        return;
+    }
 
     const telRaw = document.getElementById("c-tel").value.trim();
     const ult4 = telRaw.replace(/\D+/g, "").slice(-4);
     try {
         const res = await FerreteriaApi.crearPedido({
-            cliente_nombre: document.getElementById("c-nombre").value.trim(),
             cliente_telefono: telRaw,
+            tipo_comprobante: document.getElementById("c-comprobante").value,
             tipo_entrega: document.getElementById("c-entrega").value,
             direccion_entrega: document.getElementById("c-dir").value.trim() || null,
             metodo_pago: document.getElementById("c-pago").value,
@@ -124,18 +176,45 @@ document.getElementById("pedido-form").addEventListener("submit", async e => {
         box.innerHTML = `<div class="alert alert-success p-4 shadow-sm">
             <h3 class="h4 fw-bold"><i class="bi bi-check-circle-fill me-2"></i>Pedido registrado con éxito</h3>
             <p class="mb-2">Tu código de seguimiento es: <strong class="fs-4 mono">${FerreteriaUI.escapeHtml(res.codigo_pedido)}</strong></p>
-            <p class="mb-3">Total: <strong>$${Number(res.total).toFixed(2)}</strong> (Envío: $${Number(res.costo_envio).toFixed(2)}) · Estado: <strong>${FerreteriaUI.escapeHtml(res.estado_pedido)}</strong></p>
-            <a class="btn btn-carmenza-blue" href="seguimiento.html?codigo=${encodeURIComponent(res.codigo_pedido)}&ult4=${encodeURIComponent(ult4)}">Ver Seguimiento del Pedido</a>
+            <p class="mb-3">Comprobante: <strong>${FerreteriaUI.escapeHtml(res.tipo_comprobante)}</strong> · Total: <strong>$${Number(res.total).toFixed(2)}</strong> (Envío: $${Number(res.costo_envio).toFixed(2)}) · Estado: <strong>${FerreteriaUI.escapeHtml(res.estado_pedido)}</strong></p>
+            <div class="d-flex flex-wrap gap-2">
+                <a class="btn btn-carmenza-blue" href="cuenta.html#pedidos">Ver en Mis Pedidos</a>
+                <a class="btn btn-outline-primary" href="seguimiento.html?codigo=${encodeURIComponent(res.codigo_pedido)}&ult4=${encodeURIComponent(ult4)}">Seguimiento Directo</a>
+            </div>
         </div>`;
     } catch (err) {
-        alert(err.message);
+        errBox.textContent = err.message;
+        errBox.classList.remove("d-none");
     }
 });
 
-document.addEventListener("DOMContentLoaded", () => {
+document.addEventListener("DOMContentLoaded", async () => {
     FerreteriaUI.renderHeader("checkout");
     FerreteriaUI.renderFooter();
     renderCart();
+
+    if (!FerreteriaAuth.isLoggedIn()) {
+        document.getElementById("auth-gate-card").classList.remove("d-none");
+        return;
+    }
+
+    try {
+        clienteActual = await FerreteriaApi.getPerfilCliente();
+        FerreteriaAuth.updateCliente(clienteActual);
+        document.getElementById("pedido-form").classList.remove("d-none");
+        const esc = FerreteriaUI.escapeHtml;
+        document.getElementById("client-banner").innerHTML = `
+            <div class="fw-bold text-dark">${esc(clienteActual.nombre)}</div>
+            <div class="text-muted">${esc(clienteActual.correo)} ${clienteActual.es_contribuyente ? "· Contribuyente IVA" : "· Consumidor Final"}</div>
+        `;
+        document.getElementById("c-tel").value = clienteActual.telefono || "";
+        document.getElementById("c-dir").value = clienteActual.direccion || "";
+        if (clienteActual.es_contribuyente) {
+            document.getElementById("c-comprobante").value = "CCF";
+        }
+    } catch {
+        document.getElementById("auth-gate-card").classList.remove("d-none");
+    }
 });
 </script>
 </body>

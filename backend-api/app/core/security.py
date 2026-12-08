@@ -13,9 +13,10 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.database import get_db
-from app.models.models import Usuario
+from app.models.models import Cliente, Usuario
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
+oauth2_cliente_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/web/auth/login")
 
 # Hash dummy precomputado para mitigar enumeración de usuarios por diferencia de tiempo (timing)
 _DUMMY_BCRYPT_HASH = bcrypt.hashpw(b"dummy-timing-guard-carmenza-2026", bcrypt.gensalt(rounds=12)).decode("utf-8")
@@ -112,6 +113,9 @@ def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(
     )
     try:
         payload = jwt.decode(token, settings.JWT_SECRET_KEY, algorithms=["HS256"])
+        # Aislamiento estricto: un token de cliente web jamás puede operar endpoints ERP/POS
+        if payload.get("scope") != "erp":
+            raise credentials_exception
         user_id_raw = payload.get("sub")
         token_version = payload.get("tv")
         if user_id_raw is None:
@@ -126,6 +130,37 @@ def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(
     if token_version is None or int(token_version) != int(user.token_version):
         raise credentials_exception
     return user
+
+
+def get_current_cliente(token: str = Depends(oauth2_cliente_scheme), db: Session = Depends(get_db)) -> Cliente:
+    """Dependencia exclusiva para clientes autenticados del E-Commerce (scope='cliente')."""
+    credentials_exception = HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Debes iniciar sesión en tu cuenta de cliente para continuar.",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+    try:
+        payload = jwt.decode(token, settings.JWT_SECRET_KEY, algorithms=["HS256"])
+        if payload.get("scope") != "cliente":
+            raise credentials_exception
+        cliente_id_raw = payload.get("sub")
+        token_version = payload.get("tv")
+        if cliente_id_raw is None:
+            raise credentials_exception
+        cliente_id = int(cliente_id_raw)
+    except (JWTError, ValueError, TypeError):
+        raise credentials_exception
+
+    cliente = (
+        db.query(Cliente)
+        .filter(Cliente.id_cliente == cliente_id, Cliente.estado == True, Cliente.clave_hash.isnot(None))
+        .first()
+    )
+    if not cliente:
+        raise credentials_exception
+    if token_version is None or int(token_version) != int(cliente.token_version):
+        raise credentials_exception
+    return cliente
 
 
 def is_admin(user: Usuario) -> bool:

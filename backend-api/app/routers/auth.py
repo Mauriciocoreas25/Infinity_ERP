@@ -63,7 +63,7 @@ def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)
 
     rol_nombre = user.rol.nombre if user.rol else "Cajero"
     token = create_access_token(
-        {"sub": str(user.id_usuario), "rol": rol_nombre, "tv": int(user.token_version)}
+        {"sub": str(user.id_usuario), "rol": rol_nombre, "tv": int(user.token_version), "scope": "erp"}
     )
     return LoginResponse(
         access_token=token,
