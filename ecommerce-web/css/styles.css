@@ -265,6 +265,11 @@ body {
 .flc-carousel-shell {
     position: relative;
 }
+@media (min-width: 768px) {
+    .flc-carousel-shell {
+        padding: 0 44px;
+    }
+}
 .flc-h-scroll {
     display: flex;
     gap: 16px;
@@ -277,13 +282,13 @@ body {
 
 .flc-scroll-btn {
     position: absolute;
-    top: 42%;
+    top: 46%;
     transform: translateY(-50%);
     width: 36px;
     height: 36px;
     border-radius: 8px;
     border: 1px solid var(--flc-border);
-    background: rgba(255, 255, 255, 0.94);
+    background: #FFFFFF;
     color: var(--flc-blue);
     display: flex;
     align-items: center;
@@ -293,8 +298,8 @@ body {
     z-index: 5;
 }
 .flc-scroll-btn:hover { background: var(--flc-blue); color: #FFFFFF; }
-.flc-scroll-btn.prev { left: -12px; }
-.flc-scroll-btn.next { right: -12px; }
+.flc-scroll-btn.prev { left: 0; }
+.flc-scroll-btn.next { right: 0; }
 
 .flc-cat-circle-card {
     flex: 0 0 132px;

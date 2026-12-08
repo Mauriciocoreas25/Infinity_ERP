@@ -370,6 +370,24 @@ public sealed class ApiClientService
         catch (Exception ex) { return (false, ex.Message); }
     }
 
+    public async Task<(bool Ok, string UrlOrError)> SubirImagenProductoAsync(int idProducto, Stream stream, string fileName, string contentType)
+    {
+        try
+        {
+            using var content = new MultipartFormDataContent();
+            using var fileContent = new StreamContent(stream);
+            fileContent.Headers.ContentType = new MediaTypeHeaderValue(string.IsNullOrWhiteSpace(contentType) ? "image/jpeg" : contentType);
+            content.Add(fileContent, "file", fileName);
+
+            var resp = await _http.PostAsync($"{BaseUrl}/api/v1/productos/{idProducto}/imagen", content);
+            if (!resp.IsSuccessStatusCode) return (false, await resp.Content.ReadAsStringAsync());
+            var doc = await resp.Content.ReadFromJsonAsync<JsonElement>();
+            var url = doc.TryGetProperty("imagen_principal_url", out var u) ? (u.GetString() ?? string.Empty) : string.Empty;
+            return (true, url);
+        }
+        catch (Exception ex) { return (false, ex.Message); }
+    }
+
     // === COMPRAS & CXP ===
     public async Task<List<ProveedorDto>> ObtenerProveedoresAsync()
     {

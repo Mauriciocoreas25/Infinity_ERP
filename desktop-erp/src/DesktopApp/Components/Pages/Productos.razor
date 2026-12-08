@@ -137,6 +137,29 @@
                     <label style="font-size:12px; font-weight:700;">Stock Mínimo Alerta (Default 3)</label>
                     <input class="input num" type="number" step="1" @bind="_form.StockMinimo" />
                 </div>
+                <div style="grid-column:1 / -1;">
+                    <label style="font-size:12px; font-weight:700;">Fotografía del Producto (para Tienda en Línea)</label>
+                    <div style="display:flex; gap:10px; align-items:center; margin-top:4px;">
+                        @if (!string.IsNullOrWhiteSpace(_form.ImagenPrincipalUrl))
+                        {
+                            <img src="@_form.ImagenPrincipalUrl" alt="Vista previa" style="width:52px; height:52px; object-fit:contain; border-radius:8px; border:1px solid var(--border-color); background:#fff;" />
+                        }
+                        <div style="flex:1; display:flex; flex-direction:column; gap:6px;">
+                            <input class="input" @bind="_form.ImagenPrincipalUrl" placeholder="URL de imagen o sube una foto desde tu PC..." />
+                            @if (_editandoId.HasValue)
+                            {
+                                <div style="display:flex; align-items:center; gap:8px;">
+                                    <InputFile accept="image/png,image/jpeg,image/webp" OnChange="OnImagenSeleccionadaAsync" />
+                                    @if (_subiendoFoto) { <span style="font-size:11.5px; color:var(--primary);">Subiendo foto...</span> }
+                                </div>
+                            }
+                            else
+                            {
+                                <span style="font-size:11px; color:var(--text-muted);">Guarda el producto primero para subir una foto desde tu PC (o pega una URL directa).</span>
+                            }
+                        </div>
+                    </div>
+                </div>
                 <div style="grid-column:1 / -1; display:flex; gap:18px; padding-top:4px;">
                     <label><input type="checkbox" @bind="_form.EsGranel" /> Venta a granel (decimales)</label>
                     <label><input type="checkbox" @bind="_form.EsDestacado" /> Destacado en Web</label>
@@ -195,6 +218,7 @@
     private bool _mostrarForm;
     private int? _editandoId;
     private ProductoCreateDto _form = new();
+    private bool _subiendoFoto;
 
     private ProductoDto? _productoVineta;
     private int _copiasVineta = 1;
@@ -244,10 +268,42 @@
             PrecioCaja = p.PrecioCaja,
             StockActual = p.StockActual,
             StockMinimo = p.StockMinimo,
+            ImagenPrincipalUrl = p.ImagenPrincipalUrl,
             EsDestacado = p.EsDestacado,
             VisibleWeb = p.VisibleWeb
         };
         _mostrarForm = true;
+    }
+
+    private async Task OnImagenSeleccionadaAsync(InputFileChangeEventArgs e)
+    {
+        if (!_editandoId.HasValue) return;
+        var file = e.File;
+        if (file is null) return;
+        _subiendoFoto = true;
+        try
+        {
+            await using var stream = file.OpenReadStream(maxAllowedSize: 4 * 1024 * 1024);
+            var (ok, res) = await Api.SubirImagenProductoAsync(_editandoId.Value, stream, file.Name, file.ContentType);
+            if (ok)
+            {
+                _form.ImagenPrincipalUrl = res;
+                _alerta = "Fotografía subida y asignada al producto.";
+                await CargarAsync();
+            }
+            else
+            {
+                _alerta = $"No se pudo subir la imagen: {res}";
+            }
+        }
+        catch (Exception ex)
+        {
+            _alerta = $"Error al leer imagen: {ex.Message}";
+        }
+        finally
+        {
+            _subiendoFoto = false;
+        }
     }
 
     private async Task GuardarProductoAsync()

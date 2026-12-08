@@ -16,6 +16,11 @@ class Settings(BaseSettings):
     WOMPI_APP_ID: str = ""
     WOMPI_API_SECRET: str = ""
 
+    # Supabase Storage para fotos de productos del E-Commerce
+    SUPABASE_URL: str = ""
+    SUPABASE_SERVICE_ROLE_KEY: str = ""
+    SUPABASE_STORAGE_BUCKET: str = "productos"
+
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     @property

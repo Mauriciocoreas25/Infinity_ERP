@@ -1,10 +1,14 @@
 from datetime import date, datetime, time
 from decimal import Decimal
+import urllib.error
+import urllib.request
+import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.database import get_db
 from app.core.financial import round3
 from app.core.security import get_current_user, require_admin
@@ -241,6 +245,66 @@ def actualizar_producto(
     db.commit()
     db.refresh(prod)
     return map_producto(prod)
+
+
+@router.post("/productos/{id_producto}/imagen")
+async def subir_imagen_producto(
+    id_producto: int,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    _: Usuario = Depends(require_admin),
+):
+    """Sube la fotografía del artículo al bucket público de Supabase Storage y actualiza imagen_principal_url."""
+    prod = db.query(Producto).filter(Producto.id_producto == id_producto, Producto.estado == True).first()
+    if not prod:
+        raise HTTPException(status_code=404, detail="Producto no encontrado.")
+
+    allowed = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
+    content_type = (file.content_type or "").lower()
+    if content_type not in allowed:
+        raise HTTPException(status_code=400, detail="Formato no soportado. Usa JPG, PNG o WebP.")
+
+    data = await file.read()
+    if len(data) == 0 or len(data) > 4 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="La imagen debe pesar entre 1 byte y 4 MB.")
+
+    if not settings.SUPABASE_URL or not settings.SUPABASE_SERVICE_ROLE_KEY:
+        raise HTTPException(
+            status_code=503,
+            detail="Configura SUPABASE_URL y SUPABASE_SERVICE_ROLE_KEY en Vercel para subir fotos a Supabase Storage.",
+        )
+
+    ext = allowed[content_type]
+    object_name = f"{prod.sku_interno}_{uuid.uuid4().hex[:8]}.{ext}"
+    bucket = settings.SUPABASE_STORAGE_BUCKET.strip() or "productos"
+    base_url = settings.SUPABASE_URL.rstrip("/")
+    upload_url = f"{base_url}/storage/v1/object/{bucket}/{object_name}"
+
+    req = urllib.request.Request(
+        upload_url,
+        data=data,
+        method="POST",
+        headers={
+            "Authorization": f"Bearer {settings.SUPABASE_SERVICE_ROLE_KEY}",
+            "apikey": settings.SUPABASE_SERVICE_ROLE_KEY,
+            "Content-Type": content_type,
+            "x-upsert": "true",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            if resp.status not in (200, 201):
+                raise HTTPException(status_code=502, detail="Supabase Storage rechazó la imagen.")
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", errors="ignore")
+        raise HTTPException(status_code=502, detail=f"Error Supabase Storage ({exc.code}): {body}")
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"No se pudo conectar con Supabase Storage: {exc}")
+
+    public_url = f"{base_url}/storage/v1/object/public/{bucket}/{object_name}"
+    prod.imagen_principal_url = public_url
+    db.commit()
+    return {"id_producto": prod.id_producto, "imagen_principal_url": public_url}
 
 
 @router.get("/kardex")

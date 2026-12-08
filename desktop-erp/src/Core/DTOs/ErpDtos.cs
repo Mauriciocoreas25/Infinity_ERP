@@ -59,6 +59,7 @@ public sealed class ProductoDto
     [JsonPropertyName("stock_disponible")] public decimal StockDisponible { get; set; }
     [JsonPropertyName("stock_minimo")] public decimal StockMinimo { get; set; }
     [JsonPropertyName("estado_stock")] public string EstadoStock { get; set; } = "NORMAL";
+    [JsonPropertyName("imagen_principal_url")] public string? ImagenPrincipalUrl { get; set; }
     [JsonPropertyName("es_destacado")] public bool EsDestacado { get; set; }
     [JsonPropertyName("visible_web")] public bool VisibleWeb { get; set; }
 
@@ -197,6 +198,7 @@ public sealed class ProductoCreateDto
     [JsonPropertyName("precio_caja")] public decimal? PrecioCaja { get; set; }
     [JsonPropertyName("stock_actual")] public decimal StockActual { get; set; }
     [JsonPropertyName("stock_minimo")] public decimal StockMinimo { get; set; } = 3m;
+    [JsonPropertyName("imagen_principal_url")] public string? ImagenPrincipalUrl { get; set; }
     [JsonPropertyName("es_destacado")] public bool EsDestacado { get; set; }
     [JsonPropertyName("visible_web")] public bool VisibleWeb { get; set; } = true;
 }
