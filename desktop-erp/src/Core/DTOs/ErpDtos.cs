@@ -326,6 +326,20 @@ public sealed class CatalogosMhDto
     [JsonPropertyName("actividades_economicas")] public List<CatalogoMhItemDto> ActividadesEconomicas { get; set; } = new();
 }
 
+public sealed class EnlaceWompiDto
+{
+    [JsonPropertyName("id_enlace_local")] public int IdEnlaceLocal { get; set; }
+    [JsonPropertyName("referencia_comercio")] public string ReferenciaComercio { get; set; } = string.Empty;
+    [JsonPropertyName("wompi_id_enlace")] public string? WompiIdEnlace { get; set; }
+    [JsonPropertyName("monto")] public decimal Monto { get; set; }
+    [JsonPropertyName("url_enlace")] public string UrlEnlace { get; set; } = string.Empty;
+    [JsonPropertyName("url_qr")] public string? UrlQr { get; set; }
+    [JsonPropertyName("url_whatsapp")] public string? UrlWhatsapp { get; set; }
+    [JsonPropertyName("estado")] public string Estado { get; set; } = "Pendiente";
+    [JsonPropertyName("wompi_id_transaccion")] public string? WompiIdTransaccion { get; set; }
+    [JsonPropertyName("esta_productivo")] public bool EstaProductivo { get; set; }
+}
+
 public sealed class CxcResumenDto
 {
     [JsonPropertyName("id_cxc")] public int IdCxc { get; set; }

@@ -458,6 +458,7 @@ class PedidoWeb(Base):
     referencia_ubicacion: Mapped[str | None] = mapped_column(String(250), nullable=True)
     metodo_pago: Mapped[str] = mapped_column(String(25), default="ContraEntrega", nullable=False)
     referencia_pago_pasarela: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    url_pago_wompi: Mapped[str | None] = mapped_column(String(500), nullable=True)
     subtotal: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=Decimal("0.00"), nullable=False)
     costo_envio: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=Decimal("0.00"), nullable=False)
     total: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=Decimal("0.00"), nullable=False)
@@ -593,3 +594,28 @@ class BitacoraAuditoria(Base):
     detalle_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     ip_origen: Mapped[str | None] = mapped_column(String(64), nullable=True)
     fecha_hora: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), nullable=False)
+
+
+class EnlacePagoWompi(Base):
+    """Registro unificado de Enlaces de Pago Wompi El Salvador (Web, POS mostrador y abonos CxC)."""
+    __tablename__ = "enlaces_pago_wompi"
+
+    id_enlace_local: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    referencia_comercio: Mapped[str] = mapped_column(String(60), unique=True, nullable=False)
+    origen: Mapped[str] = mapped_column(String(15), default="POS", nullable=False)
+    id_pedido_web: Mapped[int | None] = mapped_column(ForeignKey("pedidos_web.id_pedido_web"), nullable=True)
+    id_venta: Mapped[int | None] = mapped_column(ForeignKey("ventas.id_venta"), nullable=True)
+    id_usuario: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id_usuario"), nullable=True)
+    id_cliente: Mapped[int | None] = mapped_column(ForeignKey("clientes.id_cliente"), nullable=True)
+    monto: Mapped[Decimal] = mapped_column(Numeric(18, 2), nullable=False)
+    descripcion: Mapped[str] = mapped_column(String(200), nullable=False)
+    telefono_cliente: Mapped[str | None] = mapped_column(String(25), nullable=True)
+    wompi_id_enlace: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    url_enlace: Mapped[str] = mapped_column(String(500), nullable=False)
+    url_qr: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    url_whatsapp: Mapped[str | None] = mapped_column(String(700), nullable=True)
+    estado: Mapped[str] = mapped_column(String(20), default="Pendiente", nullable=False)
+    wompi_id_transaccion: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    esta_productivo: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    fecha_creacion: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, server_default=func.now(), nullable=False)
+    fecha_pago: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

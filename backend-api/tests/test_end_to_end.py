@@ -619,7 +619,101 @@ def run_e2e():
         assert client.get("/api/v1/web/mi-cuenta/perfil", headers=ana_headers).status_code == 401
         print("[OK] 25. Logout de cliente web revoca JWT (token_version) inmediatamente")
 
-        # 26. A-04: Rate limiting en /auth/login
+        # 26. Integración unificada Wompi El Salvador (OAuth2 + EnlacePago + QR + WhatsApp) en POS y Web
+        from unittest.mock import patch
+        from app.core.config import settings as app_settings
+        import app.services.wompi_service as wompi_mod
+
+        class _FakeHttpResp:
+            def __init__(self, payload: dict):
+                self._raw = json.dumps(payload).encode("utf-8")
+
+            def read(self):
+                return self._raw
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        def _fake_wompi_urlopen(req, timeout=15):
+            url = req.full_url
+            if "connect/token" in url:
+                return _FakeHttpResp({"access_token": "wompi-fake-token", "expires_in": 3600})
+            if url.endswith("/EnlacePago") and req.get_method() == "POST":
+                sent = json.loads(req.data.decode("utf-8"))
+                assert sent["configuracion"]["esMontoEditable"] is False
+                assert sent["configuracion"]["esCantidadEditable"] is False
+                return _FakeHttpResp({
+                    "idEnlace": 9001,
+                    "urlEnlace": "https://lk.wompi.sv/carmenza-demo",
+                    "urlQrCodeEnlace": "https://api.wompi.sv/qr/9001.png",
+                    "estaProductivo": False,
+                })
+            return _FakeHttpResp({"idEnlace": 9001, "transacciones": []})
+
+        prev_cid, prev_csec = app_settings.WOMPI_CLIENT_ID, app_settings.WOMPI_CLIENT_SECRET
+        app_settings.WOMPI_CLIENT_ID = "test-client-id"
+        app_settings.WOMPI_CLIENT_SECRET = "test-client-secret"
+        wompi_mod._cached_token = None
+        try:
+            with patch("urllib.request.urlopen", side_effect=_fake_wompi_urlopen):
+                # 26a. Enlace Wompi desde POS (envío por WhatsApp + QR)
+                r_pos_w = client.post(
+                    "/api/v1/pagos/wompi/enlace",
+                    json={
+                        "items": [{"id_producto": prod["id_producto"], "presentacion": "Detalle", "cantidad_vendida": "4"}],
+                        "telefono_whatsapp": "7123-4567",
+                    },
+                    headers=admin_headers,
+                )
+                assert r_pos_w.status_code == 201, r_pos_w.text
+                pos_w = r_pos_w.json()
+                assert float(pos_w["monto"]) == 6.00
+                assert pos_w["url_enlace"] == "https://lk.wompi.sv/carmenza-demo"
+                assert pos_w["url_qr"] == "https://api.wompi.sv/qr/9001.png"
+                assert pos_w["url_whatsapp"].startswith("https://wa.me/50371234567?")
+
+                # Webhook HMAC confirma el enlace POS
+                pos_hook_body = json.dumps({
+                    "referencia": pos_w["referencia_comercio"],
+                    "resultadoTransaccion": "ExitosaAprobada",
+                    "idTransaccion": "WMP-POS-777",
+                    "monto": "6.00",
+                }).encode("utf-8")
+                r_pos_hook = client.post(
+                    "/api/v1/web/webhooks/wompi",
+                    content=pos_hook_body,
+                    headers={"Content-Type": "application/json", "X-Wompi-Signature": _sign_wompi(pos_hook_body)},
+                )
+                assert r_pos_hook.status_code == 200 and r_pos_hook.json()["estado_pago"] == "Pagado"
+
+                # POS verifica estado -> Pagado
+                r_chk = client.get(f"/api/v1/pagos/wompi/enlace/{pos_w['referencia_comercio']}", headers=admin_headers)
+                assert r_chk.status_code == 200 and r_chk.json()["estado"] == "Pagado" and r_chk.json()["wompi_id_transaccion"] == "WMP-POS-777"
+
+                # 26b. Pedido Web con Wompi devuelve automáticamente url_pago_wompi + QR usando el mismo servicio
+                r_web_w = client.post(
+                    "/api/v1/web/pedidos",
+                    json={
+                        "tipo_comprobante": "Factura",
+                        "tipo_entrega": "RetiroTienda",
+                        "metodo_pago": "Wompi",
+                        "items": [{"id_producto": prod["id_producto"], "presentacion": "Detalle", "cantidad": "2"}],
+                    },
+                    headers=carlos_headers,
+                )
+                assert r_web_w.status_code == 201, r_web_w.text
+                assert r_web_w.json()["url_pago_wompi"] == "https://lk.wompi.sv/carmenza-demo"
+                assert r_web_w.json()["url_qr_wompi"] == "https://api.wompi.sv/qr/9001.png"
+        finally:
+            app_settings.WOMPI_CLIENT_ID = prev_cid
+            app_settings.WOMPI_CLIENT_SECRET = prev_csec
+            wompi_mod._cached_token = None
+        print("[OK] 26. API unificada Wompi El Salvador (OAuth2 + EnlacePago + QR + WhatsApp + Webhook) en POS y Web")
+
+        # 27. A-04: Rate limiting en /auth/login
         rate_limiter.reset()
         got_429 = False
         for _ in range(15):
@@ -628,12 +722,12 @@ def run_e2e():
                 got_429 = True
                 break
         assert got_429, "Rate limiter no activó HTTP 429 en /auth/login"
-        print("[OK] 26. Rate limiting activo en /auth/login (HTTP 429 confirmado)")
+        print("[OK] 27. Rate limiting activo en /auth/login (HTTP 429 confirmado)")
 
     engine.dispose()
     if os.path.exists(TEST_DB):
         os.remove(TEST_DB)
-    print("\n=== TODAS LAS 26 PRUEBAS END-TO-END, DTE Y APPSEC PASARON AL 100% ===")
+    print("\n=== TODAS LAS 27 PRUEBAS END-TO-END, DTE, WOMPI Y APPSEC PASARON AL 100% ===")
 
 
 if __name__ == "__main__":

@@ -760,6 +760,49 @@ public sealed class ApiClientService : IDisposable
         catch { return (false, "Sin conexión con el servidor."); }
     }
 
+    // === PAGOS WOMPI EL SALVADOR (ENLACE / QR / WHATSAPP DESDE POS) ===
+    public async Task<(bool Ok, EnlaceWompiDto? Enlace, string Error)> CrearEnlaceWompiPosAsync(
+        List<DetalleVentaRequestDto> items,
+        decimal descuentoGlobal,
+        int? idCliente,
+        string? telefonoWhatsapp)
+    {
+        try
+        {
+            var resp = await _http.PostAsJsonAsync($"{BaseUrl}/api/v1/pagos/wompi/enlace", new
+            {
+                items,
+                descuento_global = descuentoGlobal,
+                id_cliente = idCliente > 0 ? idCliente : null,
+                telefono_whatsapp = string.IsNullOrWhiteSpace(telefonoWhatsapp) ? null : telefonoWhatsapp.Trim()
+            });
+            if (!resp.IsSuccessStatusCode)
+                return (false, null, await ExtractErrorAsync(resp, "No se pudo generar el enlace de pago Wompi."));
+            var dto = await resp.Content.ReadFromJsonAsync<EnlaceWompiDto>();
+            return (dto is not null, dto, dto is null ? "Respuesta inválida de Wompi." : string.Empty);
+        }
+        catch
+        {
+            return (false, null, "Sin conexión con el servidor para generar el enlace Wompi.");
+        }
+    }
+
+    public async Task<(bool Ok, EnlaceWompiDto? Enlace, string Error)> ConsultarEnlaceWompiAsync(string referencia)
+    {
+        try
+        {
+            var resp = await _http.GetAsync($"{BaseUrl}/api/v1/pagos/wompi/enlace/{Uri.EscapeDataString(referencia)}");
+            if (!resp.IsSuccessStatusCode)
+                return (false, null, await ExtractErrorAsync(resp, "No se pudo consultar el estado del pago."));
+            var dto = await resp.Content.ReadFromJsonAsync<EnlaceWompiDto>();
+            return (dto is not null, dto, string.Empty);
+        }
+        catch
+        {
+            return (false, null, "Sin conexión con el servidor.");
+        }
+    }
+
     // === USUARIOS Y ROLES (ADMIN) ===
     public async Task<List<RolDto>> ObtenerRolesAsync()
     {

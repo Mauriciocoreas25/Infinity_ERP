@@ -173,10 +173,26 @@ document.getElementById("pedido-form").addEventListener("submit", async e => {
         document.getElementById("checkout-grid").classList.add("d-none");
         const box = document.getElementById("confirmacion-box");
         box.classList.remove("d-none");
+        const wompiUrl = FerreteriaUI.safeUrl(res.url_pago_wompi);
+        const wompiQr = FerreteriaUI.safeUrl(res.url_qr_wompi);
+        const wompiBlock = wompiUrl
+            ? `<div class="p-3 bg-white border rounded-3 mb-3">
+                    <div class="fw-bold text-dark mb-2"><i class="bi bi-shield-lock-fill text-primary me-1"></i>Completa tu pago seguro en Wompi El Salvador</div>
+                    <p class="small text-muted mb-2">Tu tarjeta se procesa directamente en el portal oficial de Wompi (Banco Agrícola). Ferretería La Carmenza nunca almacena datos de tu tarjeta.</p>
+                    ${wompiQr ? `<div class="mb-2"><img src="${FerreteriaUI.escapeHtml(wompiQr)}" alt="Código QR Wompi" style="max-width:170px;" class="border rounded p-1" /></div>` : ""}
+                    <a class="btn btn-carmenza-yellow fw-bold" href="${FerreteriaUI.escapeHtml(wompiUrl)}" target="_blank" rel="noopener noreferrer">
+                        <i class="bi bi-credit-card-2-front-fill me-1"></i> Pagar $${Number(res.total).toFixed(2)} en Wompi El Salvador
+                    </a>
+               </div>`
+            : (res.wompi_pendiente_config
+                ? `<div class="alert alert-info py-2 small mb-3">Pedido registrado. El enlace de pago en línea Wompi se activará en cuanto se configuren las credenciales del comercio; también puedes coordinar el pago en tienda.</div>`
+                : "");
+
         box.innerHTML = `<div class="alert alert-success p-4 shadow-sm">
             <h3 class="h4 fw-bold"><i class="bi bi-check-circle-fill me-2"></i>Pedido registrado con éxito</h3>
             <p class="mb-2">Tu código de seguimiento es: <strong class="fs-4 mono">${FerreteriaUI.escapeHtml(res.codigo_pedido)}</strong></p>
             <p class="mb-3">Comprobante: <strong>${FerreteriaUI.escapeHtml(res.tipo_comprobante)}</strong> · Total: <strong>$${Number(res.total).toFixed(2)}</strong> (Envío: $${Number(res.costo_envio).toFixed(2)}) · Estado: <strong>${FerreteriaUI.escapeHtml(res.estado_pedido)}</strong></p>
+            ${wompiBlock}
             <div class="d-flex flex-wrap gap-2">
                 <a class="btn btn-carmenza-blue" href="cuenta.html#pedidos">Ver en Mis Pedidos</a>
                 <a class="btn btn-outline-primary" href="seguimiento.html?codigo=${encodeURIComponent(res.codigo_pedido)}&ult4=${encodeURIComponent(ult4)}">Seguimiento Directo</a>

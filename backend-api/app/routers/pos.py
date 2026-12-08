@@ -60,7 +60,7 @@ def calcular_resumen_corte(db: Session, corte: CorteCaja) -> dict:
 
         if v.metodo_pago == "Efectivo":
             ventas_ef += monto_caja
-        elif v.metodo_pago == "Tarjeta":
+        elif v.metodo_pago in ("Tarjeta", "Wompi"):
             ventas_tj += monto_caja
         elif v.metodo_pago == "Transferencia":
             ventas_tr += monto_caja

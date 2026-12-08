@@ -55,6 +55,7 @@ def ensure_schema_upgrades() -> None:
         ("abonos_cxc", "es_anticipo_inicial", "BOOLEAN NOT NULL DEFAULT FALSE", "BOOLEAN NOT NULL DEFAULT 0"),
         ("pedidos_web", "reserva_expira_en", "TIMESTAMP NULL", "DATETIME NULL"),
         ("pedidos_web", "tipo_comprobante", "VARCHAR(20) NOT NULL DEFAULT 'Factura'", "VARCHAR(20) NOT NULL DEFAULT 'Factura'"),
+        ("pedidos_web", "url_pago_wompi", "VARCHAR(500) NULL", "VARCHAR(500) NULL"),
         # Emisor DTE Ministerio de Hacienda El Salvador
         ("configuracion_negocio", "cod_actividad", "VARCHAR(10) NULL", "VARCHAR(10) NULL"),
         ("configuracion_negocio", "desc_actividad", "VARCHAR(200) NULL", "VARCHAR(200) NULL"),

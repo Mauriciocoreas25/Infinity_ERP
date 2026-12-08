@@ -39,6 +39,7 @@ from app.models.models import (
     ConfiguracionNegocio,
     DetallePedidoWeb,
     DetalleVenta,
+    EnlacePagoWompi,
     KardexInventario,
     PedidoWeb,
     Producto,
@@ -57,6 +58,11 @@ from app.schemas.schemas import (
 )
 from app.services.audit_service import registrar_auditoria
 from app.services.dte_service import preparar_dte_venta, transmitir_dte_si_habilitado
+from app.services.wompi_service import (
+    construir_url_whatsapp,
+    crear_enlace_pago_wompi,
+    wompi_esta_configurado,
+)
 
 router = APIRouter(prefix="/api/v1", tags=["E-Commerce, Cuentas de Cliente y Pedidos Web"])
 
@@ -413,6 +419,7 @@ def listar_mis_pedidos_web(
             "metodo_pago": p.metodo_pago,
             "estado_pago": p.estado_pago,
             "estado_pedido": p.estado_pedido,
+            "url_pago_wompi": p.url_pago_wompi,
             "subtotal": p.subtotal,
             "costo_envio": p.costo_envio,
             "total": p.total,
@@ -602,6 +609,42 @@ def crear_pedido_web(
             )
         )
 
+    url_pago_wompi: str | None = None
+    url_qr_wompi: str | None = None
+    wompi_pendiente_config = False
+
+    if payload.metodo_pago == "Wompi":
+        if wompi_esta_configurado():
+            redirect_url = f"{settings.ECOMMERCE_PUBLIC_URL.rstrip('/')}/cuenta.html#pedidos"
+            wompi_res = crear_enlace_pago_wompi(
+                referencia_comercio=pedido.codigo_pedido,
+                monto=total,
+                nombre_producto=f"Pedido {pedido.codigo_pedido} - Ferretería La Carmenza",
+                url_redirect=redirect_url,
+            )
+            url_pago_wompi = wompi_res["url_enlace"]
+            url_qr_wompi = wompi_res["url_qr"]
+            pedido.url_pago_wompi = url_pago_wompi
+            db.add(
+                EnlacePagoWompi(
+                    referencia_comercio=pedido.codigo_pedido,
+                    origen="WEB",
+                    id_pedido_web=pedido.id_pedido_web,
+                    id_cliente=cliente.id_cliente,
+                    monto=total,
+                    descripcion=f"Pedido Web {pedido.codigo_pedido}",
+                    telefono_cliente=telefono_final,
+                    wompi_id_enlace=wompi_res["wompi_id_enlace"],
+                    url_enlace=url_pago_wompi,
+                    url_qr=url_qr_wompi,
+                    url_whatsapp=construir_url_whatsapp(telefono_final, total, pedido.codigo_pedido, url_pago_wompi),
+                    estado="Pendiente",
+                    esta_productivo=wompi_res["esta_productivo"],
+                )
+            )
+        else:
+            wompi_pendiente_config = True
+
     db.commit()
     db.refresh(pedido)
     return {
@@ -613,6 +656,9 @@ def crear_pedido_web(
         "total": pedido.total,
         "estado_pedido": pedido.estado_pedido,
         "estado_pago": pedido.estado_pago,
+        "url_pago_wompi": url_pago_wompi,
+        "url_qr_wompi": url_qr_wompi,
+        "wompi_pendiente_config": wompi_pendiente_config,
         "reserva_expira_en": pedido.reserva_expira_en,
     }
 
@@ -861,33 +907,44 @@ async def webhook_wompi(
         raise HTTPException(status_code=400, detail="Falta codigo_pedido o referencia.")
 
     pedido = lock_query(db.query(PedidoWeb).filter(PedidoWeb.codigo_pedido == codigo), db).first()
-    if not pedido:
-        raise HTTPException(status_code=404, detail="Pedido web no encontrado.")
+    enlace = lock_query(db.query(EnlacePagoWompi).filter(EnlacePagoWompi.referencia_comercio == codigo), db).first()
+    if not pedido and not enlace:
+        raise HTTPException(status_code=404, detail="Referencia de pago Wompi no encontrada.")
 
-    if payload.monto is not None and round2(payload.monto) != round2(Decimal(pedido.total)):
-        raise HTTPException(status_code=400, detail="El monto reportado no coincide con el total del pedido.")
+    monto_esperado = Decimal(pedido.total) if pedido else Decimal(enlace.monto)
+    if payload.monto is not None and round2(payload.monto) != round2(monto_esperado):
+        raise HTTPException(status_code=400, detail="El monto reportado no coincide con el total esperado.")
 
-    if payload.resultadoTransaccion.upper() in ("EXITOSAAPROBADA", "APPROVED", "APROBADA"):
-        pedido.estado_pago = "Pagado"
-        if pedido.estado_pedido == "Nuevo":
+    aprobada = payload.resultadoTransaccion.upper() in ("EXITOSAAPROBADA", "APPROVED", "APROBADA")
+    nuevo_estado_pago = "Pagado" if aprobada else "Rechazado"
+
+    if pedido:
+        pedido.estado_pago = nuevo_estado_pago
+        if aprobada and pedido.estado_pedido == "Nuevo":
             pedido.estado_pedido = "Confirmado"
-        pedido.referencia_pago_pasarela = payload.idTransaccion or pedido.referencia_pago_pasarela
-    else:
-        pedido.estado_pago = "Rechazado"
+        if payload.idTransaccion:
+            pedido.referencia_pago_pasarela = payload.idTransaccion
+
+    if enlace:
+        enlace.estado = nuevo_estado_pago
+        if aprobada:
+            enlace.fecha_pago = datetime.now()
+        if payload.idTransaccion:
+            enlace.wompi_id_transaccion = payload.idTransaccion
 
     registrar_auditoria(
         db,
         None,
         "WEBHOOK_WOMPI",
-        "PedidoWeb",
-        pedido.id_pedido_web,
-        {"codigo": pedido.codigo_pedido, "estado_pago": pedido.estado_pago, "ref": pedido.referencia_pago_pasarela},
+        "PedidoWeb" if pedido else "EnlacePagoWompi",
+        pedido.id_pedido_web if pedido else enlace.id_enlace_local,
+        {"referencia": codigo, "estado_pago": nuevo_estado_pago, "tx": payload.idTransaccion},
         ip_origen=get_client_ip(request),
     )
     db.commit()
     return {
         "ok": True,
-        "codigo_pedido": pedido.codigo_pedido,
-        "estado_pago": pedido.estado_pago,
-        "estado_pedido": pedido.estado_pedido,
+        "codigo_pedido": codigo,
+        "estado_pago": nuevo_estado_pago,
+        "estado_pedido": pedido.estado_pedido if pedido else nuevo_estado_pago,
     }

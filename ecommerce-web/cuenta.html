@@ -333,7 +333,14 @@ async function renderAuthenticatedView() {
                                 <strong class="price-num">$${Number(it.subtotal).toFixed(2)}</strong>
                             </li>`).join("")}
                     </ul>
-                    <div class="text-end fw-bold price-num">Total: $${Number(p.total).toFixed(2)}</div>
+                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                        <div>
+                            ${(p.estado_pago === "Pendiente" && FerreteriaUI.safeUrl(p.url_pago_wompi))
+                                ? `<a class="btn btn-carmenza-yellow btn-sm fw-bold" href="${FerreteriaUI.escapeHtml(FerreteriaUI.safeUrl(p.url_pago_wompi))}" target="_blank" rel="noopener noreferrer"><i class="bi bi-credit-card-2-front me-1"></i> Completar Pago en Wompi</a>`
+                                : ""}
+                        </div>
+                        <div class="fw-bold price-num">Total: $${Number(p.total).toFixed(2)}</div>
+                    </div>
                 </div>
             `).join("");
         }

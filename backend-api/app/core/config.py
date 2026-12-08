@@ -18,7 +18,12 @@ class Settings(BaseSettings):
         "http://localhost:8080,http://127.0.0.1:8080,"
         "http://localhost:3000,http://127.0.0.1:3000"
     )
+    WOMPI_CLIENT_ID: str = ""
+    WOMPI_CLIENT_SECRET: str = ""
     WOMPI_WEBHOOK_SECRET: str = ""
+    WOMPI_AUTH_URL: str = "https://id.wompi.sv/connect/token"
+    WOMPI_API_BASE_URL: str = "https://api.wompi.sv"
+    ECOMMERCE_PUBLIC_URL: str = "https://infinityerp-ecommerce-web.vercel.app"
     WEB_ORDER_RESERVATION_HOURS: int = 24
     ALLOW_DEFAULT_SEED: bool = True
     INITIAL_ADMIN_PASSWORD: str = ""

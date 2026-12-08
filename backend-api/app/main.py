@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 from app.core.config import settings
 from app.core.database import Base, SessionLocal, engine, ensure_schema_upgrades
 from app.models import models  # noqa: F401
-from app.routers import auth, clientes_cxc, compras, cotizaciones, inventario, pos, productos, reportes, web
+from app.routers import auth, clientes_cxc, compras, cotizaciones, inventario, pagos_wompi, pos, productos, reportes, web
 from app.services.seed_service import run_seed
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -82,6 +82,7 @@ app.include_router(compras.router)
 app.include_router(inventario.router)
 app.include_router(clientes_cxc.router)
 app.include_router(reportes.router)
+app.include_router(pagos_wompi.router)
 app.include_router(web.router)
 
 

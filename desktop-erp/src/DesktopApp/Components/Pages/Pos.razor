@@ -366,49 +366,100 @@
                         <label style="font-size:12px; font-weight:700;">Método de Pago</label>
                         <select class="input" @bind="_metodoPago">
                             <option value="Efectivo">Efectivo</option>
-                            <option value="Tarjeta">Tarjeta</option>
+                            <option value="Tarjeta">Tarjeta (POS Físico)</option>
+                            <option value="Wompi">Wompi El Salvador (Enlace WhatsApp / QR)</option>
                             <option value="Transferencia">Transferencia</option>
                         </select>
                     </div>
-                    <div>
-                        <label style="font-size:12px; font-weight:700;">
-                            @(_tipoDocActivo.Codigo == "Anticipo"
-                                ? "Anticipo / Prima recibida hoy ($) — El resto pasa a CxC"
-                                : "Efectivo / Monto Recibido ($) — Presiona Enter para Previsualizar")
-                        </label>
-                        <input id="cobro-recibido-input" class="input num" style="font-size:20px; font-weight:800;" type="number" step="0.25" min="0" @bind="_montoRecibido" @onkeydown="OnCobroKeyDown" />
-                    </div>
-                    <div style="display:flex; gap:6px; flex-wrap:wrap;">
-                        @if (_tipoDocActivo.Codigo == "Anticipo")
-                        {
-                            <button class="btn" @onclick="() => _montoRecibido = FinancialRoundingHelper.Round2(_totalFinal * 0.50m)">50% Anticipo</button>
-                            <button class="btn" @onclick="() => _montoRecibido = FinancialRoundingHelper.Round2(_totalFinal * 0.25m)">25% Anticipo</button>
-                            <button class="btn" @onclick="() => _montoRecibido = 0m">$0 (Todo a CxC)</button>
-                        }
-                        else
-                        {
-                            <button class="btn" @onclick="() => _montoRecibido = _totalFinal">Exacto</button>
-                            <button class="btn" @onclick="() => _montoRecibido = 5">$5</button>
-                            <button class="btn" @onclick="() => _montoRecibido = 10">$10</button>
-                            <button class="btn" @onclick="() => _montoRecibido = 20">$20</button>
-                            <button class="btn" @onclick="() => _montoRecibido = 50">$50</button>
-                            <button class="btn" @onclick="() => _montoRecibido = 100">$100</button>
-                        }
-                    </div>
-                    @if (_tipoDocActivo.Codigo == "Anticipo")
+                    @if (_metodoPago == "Wompi")
                     {
-                        var saldoCxc = Math.Max(0m, FinancialRoundingHelper.Round2(_totalFinal - _montoRecibido));
-                        <div style="display:flex; justify-content:space-between; font-size:16px; font-weight:800; padding:6px 10px; background:var(--warning-bg); border-radius:8px; color:var(--warning-text);">
-                            <span>SALDO PENDIENTE (CxC):</span>
-                            <span class="num">$@saldoCxc.ToString("0.00")</span>
+                        <div style="background:#FAF9F5; border:1px solid var(--border-strong); border-radius:10px; padding:12px; display:flex; flex-direction:column; gap:8px;">
+                            <div style="font-size:12px; color:var(--text-muted);">
+                                El cliente paga directamente en el portal oficial de <b>Wompi El Salvador</b> desde su celular (sin manipular tarjetas en caja).
+                            </div>
+                            <div style="display:flex; gap:8px;">
+                                <input class="input mono" style="flex:1;" @bind="_wompiTelefono" placeholder="WhatsApp del cliente (ej. 7000-0000)" />
+                                <button class="btn btn-primary" disabled="@_generandoWompi" @onclick="GenerarEnlaceWompiAsync">
+                                    @(_generandoWompi ? "Generando..." : "Generar Enlace / QR")
+                                </button>
+                            </div>
+                            @if (!string.IsNullOrWhiteSpace(_wompiMensaje))
+                            {
+                                <div class="badge @(_wompiEnlace?.Estado == "Pagado" ? "badge-ok" : "badge-warn")" style="width:100%; padding:7px 10px;">
+                                    @_wompiMensaje
+                                </div>
+                            }
+                            @if (_wompiEnlace is not null)
+                            {
+                                <div style="display:flex; gap:12px; align-items:center; background:#fff; border:1px solid var(--border-color); border-radius:8px; padding:10px;">
+                                    @if (!string.IsNullOrWhiteSpace(_wompiEnlace.UrlQr))
+                                    {
+                                        <img src="@_wompiEnlace.UrlQr" alt="QR Wompi" style="width:110px; height:110px; object-fit:contain; border:1px solid var(--border-color); border-radius:6px;" />
+                                    }
+                                    <div style="flex:1; display:flex; flex-direction:column; gap:6px; font-size:12px;">
+                                        <div><b>Ref:</b> <span class="mono">@_wompiEnlace.ReferenciaComercio</span></div>
+                                        <div>
+                                            <b>Estado:</b>
+                                            <span class="badge @(_wompiEnlace.Estado == "Pagado" ? "badge-ok" : "badge-warn")">@_wompiEnlace.Estado</span>
+                                        </div>
+                                        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                                            <button class="btn btn-primary" style="padding:5px 9px; font-size:12px;" @onclick="AbrirWhatsAppWompi">
+                                                <i class="bi bi-whatsapp"></i> Enviar por WhatsApp
+                                            </button>
+                                            <button class="btn" style="padding:5px 9px; font-size:12px;" @onclick="CopiarEnlaceWompiAsync">
+                                                <i class="bi bi-clipboard"></i> Copiar Link
+                                            </button>
+                                            <button class="btn" style="padding:5px 9px; font-size:12px;" disabled="@_verificandoWompi" @onclick="VerificarPagoWompiAsync">
+                                                <i class="bi bi-arrow-clockwise"></i> @(_verificandoWompi ? "Verificando..." : "Verificar Pago")
+                                            </button>
+                                        </div>
+                                    </div>
+                                </div>
+                            }
                         </div>
                     }
                     else
                     {
-                        <div style="display:flex; justify-content:space-between; font-size:19px; font-weight:800; padding:6px 0;">
-                            <span>CAMBIO:</span>
-                            <span class="num" style="color:var(--primary);">$@Math.Max(0m, _montoRecibido - _totalFinal).ToString("0.00")</span>
+                        <div>
+                            <label style="font-size:12px; font-weight:700;">
+                                @(_tipoDocActivo.Codigo == "Anticipo"
+                                    ? "Anticipo / Prima recibida hoy ($) — El resto pasa a CxC"
+                                    : "Efectivo / Monto Recibido ($) — Presiona Enter para Previsualizar")
+                            </label>
+                            <input id="cobro-recibido-input" class="input num" style="font-size:20px; font-weight:800;" type="number" step="0.25" min="0" @bind="_montoRecibido" @onkeydown="OnCobroKeyDown" />
                         </div>
+                        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                            @if (_tipoDocActivo.Codigo == "Anticipo")
+                            {
+                                <button class="btn" @onclick="() => _montoRecibido = FinancialRoundingHelper.Round2(_totalFinal * 0.50m)">50% Anticipo</button>
+                                <button class="btn" @onclick="() => _montoRecibido = FinancialRoundingHelper.Round2(_totalFinal * 0.25m)">25% Anticipo</button>
+                                <button class="btn" @onclick="() => _montoRecibido = 0m">$0 (Todo a CxC)</button>
+                            }
+                            else
+                            {
+                                <button class="btn" @onclick="() => _montoRecibido = _totalFinal">Exacto</button>
+                                <button class="btn" @onclick="() => _montoRecibido = 5">$5</button>
+                                <button class="btn" @onclick="() => _montoRecibido = 10">$10</button>
+                                <button class="btn" @onclick="() => _montoRecibido = 20">$20</button>
+                                <button class="btn" @onclick="() => _montoRecibido = 50">$50</button>
+                                <button class="btn" @onclick="() => _montoRecibido = 100">$100</button>
+                            }
+                        </div>
+                        @if (_tipoDocActivo.Codigo == "Anticipo")
+                        {
+                            var saldoCxc = Math.Max(0m, FinancialRoundingHelper.Round2(_totalFinal - _montoRecibido));
+                            <div style="display:flex; justify-content:space-between; font-size:16px; font-weight:800; padding:6px 10px; background:var(--warning-bg); border-radius:8px; color:var(--warning-text);">
+                                <span>SALDO PENDIENTE (CxC):</span>
+                                <span class="num">$@saldoCxc.ToString("0.00")</span>
+                            </div>
+                        }
+                        else
+                        {
+                            <div style="display:flex; justify-content:space-between; font-size:19px; font-weight:800; padding:6px 0;">
+                                <span>CAMBIO:</span>
+                                <span class="num" style="color:var(--primary);">$@Math.Max(0m, _montoRecibido - _totalFinal).ToString("0.00")</span>
+                            </div>
+                        }
                     }
                 }
 
@@ -771,7 +822,7 @@
                 AbrirModalMerma();
                 break;
             case "Ctrl+Q":
-                CerrarSesion();
+                await CerrarSesion();
                 break;
             case "Escape":
                 _mostrarBuscador = false;
@@ -936,6 +987,9 @@
             }
         }
 
+        _wompiEnlace = null;
+        _wompiMensaje = "";
+        _wompiTelefono = _clientes.FirstOrDefault(c => c.IdCliente == _idClienteSeleccionado)?.Telefono ?? "";
         _montoRecibido = _tipoDocActivo.Codigo == "Anticipo"
             ? FinancialRoundingHelper.Round2(_totalFinal * 0.50m)
             : _totalFinal;
@@ -1020,6 +1074,10 @@
 
     private async Task ProcesarYAbrirPrevisualizacionAsync()
     {
+        if (_metodoPago == "Wompi")
+        {
+            _montoRecibido = _totalFinal;
+        }
         _procesando = true;
         var snapshotLineas = _carrito.ToList();
 
@@ -1229,9 +1287,94 @@
         FocusUpc();
     }
 
-    private void CerrarSesion()
+    // === WOMPI EL SALVADOR (ENLACE DE PAGO / QR / WHATSAPP EN POS) ===
+    private EnlaceWompiDto? _wompiEnlace;
+    private string _wompiTelefono = "";
+    private string _wompiMensaje = "";
+    private bool _generandoWompi;
+    private bool _verificandoWompi;
+
+    private async Task GenerarEnlaceWompiAsync()
     {
-        Api.Logout();
+        if (_carrito.Count == 0) return;
+        _generandoWompi = true;
+        _wompiMensaje = "";
+        var items = _carrito.Select(c => new DetalleVentaRequestDto
+        {
+            IdProducto = c.Producto.IdProducto,
+            Presentacion = c.Presentacion,
+            CantidadVendida = c.Cantidad,
+            Descuento = c.Descuento
+        }).ToList();
+
+        var (ok, enlace, err) = await Api.CrearEnlaceWompiPosAsync(
+            items,
+            _descuentoGlobal,
+            _idClienteSeleccionado > 0 ? _idClienteSeleccionado : null,
+            _wompiTelefono);
+        _generandoWompi = false;
+
+        if (!ok || enlace is null)
+        {
+            _wompiMensaje = err;
+            return;
+        }
+        _wompiEnlace = enlace;
+        _montoRecibido = enlace.Monto;
+        _wompiMensaje = "Enlace Wompi listo. Envíalo por WhatsApp o muestra el QR al cliente.";
+    }
+
+    private void AbrirWhatsAppWompi()
+    {
+        var url = _wompiEnlace?.UrlWhatsapp;
+        if (string.IsNullOrWhiteSpace(url)) return;
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps ||
+            !string.Equals(uri.Host, "wa.me", StringComparison.OrdinalIgnoreCase))
+            return;
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
+        }
+        catch
+        {
+            _wompiMensaje = "No se pudo abrir WhatsApp automáticamente. Usa el botón Copiar Link.";
+        }
+    }
+
+    private async Task CopiarEnlaceWompiAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_wompiEnlace?.UrlEnlace)) return;
+        try
+        {
+            await JS.InvokeVoidAsync("navigator.clipboard.writeText", _wompiEnlace.UrlEnlace);
+            _wompiMensaje = "Enlace oficial de Wompi copiado al portapapeles.";
+        }
+        catch
+        {
+            _wompiMensaje = _wompiEnlace.UrlEnlace;
+        }
+    }
+
+    private async Task VerificarPagoWompiAsync()
+    {
+        if (_wompiEnlace is null) return;
+        _verificandoWompi = true;
+        var (ok, actualizado, err) = await Api.ConsultarEnlaceWompiAsync(_wompiEnlace.ReferenciaComercio);
+        _verificandoWompi = false;
+        if (!ok || actualizado is null)
+        {
+            _wompiMensaje = err;
+            return;
+        }
+        _wompiEnlace = actualizado;
+        _wompiMensaje = actualizado.Estado == "Pagado"
+            ? $"PAGO CONFIRMADO POR WOMPI (Tx: {actualizado.WompiIdTransaccion ?? "OK"}). Ya puedes finalizar el documento."
+            : "Pago aún pendiente en Wompi. Pide al cliente completar el enlace y vuelve a verificar.";
+    }
+
+    private async Task CerrarSesion()
+    {
+        await Api.LogoutAsync();
         Nav.NavigateTo("/login");
     }
 
