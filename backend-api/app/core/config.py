@@ -24,6 +24,12 @@ class Settings(BaseSettings):
     WOMPI_AUTH_URL: str = "https://id.wompi.sv/connect/token"
     WOMPI_API_BASE_URL: str = "https://api.wompi.sv"
     ECOMMERCE_PUBLIC_URL: str = "https://infinityerp-ecommerce-web.vercel.app"
+    # Integración API FEL-SV (Normativa DTE 2.0 — MANUAL_INTEGRACION_POS.md)
+    FEL_ENABLED: bool = False
+    FEL_API_BASE_URL: str = ""
+    FEL_TENANT_ID: str = ""
+    FEL_API_KEY: str = ""
+    FEL_TIMEOUT_SECONDS: int = 20
     WEB_ORDER_RESERVATION_HOURS: int = 24
     ALLOW_DEFAULT_SEED: bool = True
     INITIAL_ADMIN_PASSWORD: str = ""

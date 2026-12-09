@@ -803,6 +803,31 @@ public sealed class ApiClientService : IDisposable
         }
     }
 
+    // === FACTURACIÓN ELECTRÓNICA FEL-SV (DTE 2.0) ===
+    public async Task<(bool Ok, string Message)> EmitirDteVentaAsync(int idVenta)
+    {
+        try
+        {
+            var resp = await _http.PostAsync($"{BaseUrl}/api/v1/fel/ventas/{idVenta}/emitir", null);
+            if (!resp.IsSuccessStatusCode) return (false, await ExtractErrorAsync(resp, "No se pudo emitir el DTE."));
+            var doc = await resp.Content.ReadFromJsonAsync<JsonElement>();
+            var est = doc.TryGetProperty("dte_estado", out var e) ? e.GetString() : "PROCESADO";
+            var sello = doc.TryGetProperty("dte_sello_recibido", out var s) ? s.GetString() : null;
+            return (true, string.IsNullOrWhiteSpace(sello) ? $"DTE enviado ({est})." : $"DTE {est} · Sello MH: {sello}");
+        }
+        catch { return (false, "Sin conexión con el servidor para emitir DTE."); }
+    }
+
+    public async Task<(bool Ok, string Message)> EnviarCorreoDteVentaAsync(int idVenta, string? email = null)
+    {
+        try
+        {
+            var resp = await _http.PostAsJsonAsync($"{BaseUrl}/api/v1/fel/ventas/{idVenta}/enviar-correo", new { email });
+            return resp.IsSuccessStatusCode ? (true, "DTE (PDF + JSON) enviado al correo del cliente.") : (false, await ExtractErrorAsync(resp));
+        }
+        catch { return (false, "Sin conexión con el servidor."); }
+    }
+
     // === USUARIOS Y ROLES (ADMIN) ===
     public async Task<List<RolDto>> ObtenerRolesAsync()
     {

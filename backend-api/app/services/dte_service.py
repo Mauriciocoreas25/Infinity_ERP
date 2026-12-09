@@ -1,22 +1,30 @@
 """
-Adaptador DTE (Documentos Tributarios Electrónicos) — Ministerio de Hacienda de El Salvador.
+Adaptador oficial FEL-SV (Normativa DTE 2.0 — API v2.1, según MANUAL_INTEGRACION_POS.md).
 
-Deja 100% preparada la estructura oficial de DTE (FE 01, CCF 03, NRE 04, NCE 05, NDE 06):
-- Asigna codigoGeneracion (UUID v4 mayúsculas) y numeroControl (31 chars) al registrar cada venta.
-- Construye el JSON oficial listo para firmar y transmitir a Hacienda.
-- Cuando se reciban las credenciales del API de Hacienda / firmador (variables de entorno MH_DTE_*),
-  solo se conecta el cliente HTTP dentro de `transmitir_dte_si_habilitado` sin alterar BD ni POS/Web.
+Responsabilidades:
+1. Asigna codigoGeneracion (UUID v4) y numeroControl (31 chars) al registrar cada venta fiscal.
+2. Construye el payload exacto para `POST /api/Dtes/emit` (incluyendo geocodificación `catMunicipio`
+   de 4 dígitos, regla FE 01 < $25,000 con `receptor: null`, CCF 03 v4 con `nrc`, etc.).
+3. Transmite, consulta, obtiene enlaces públicos firmados HMAC (`pdfUrl`, `jsonUrl`, `ticketUrl`),
+   reenvía correos, gestiona contingencia e invalida DTEs (`POST /api/Invalidation` v3).
+4. Nunca bloquea ni pierde una venta POS si la API FEL externa presenta latencia o caída temporal.
 """
 from datetime import datetime
 from decimal import Decimal
+import json
 import logging
 import re
+import urllib.error
+import urllib.parse
+import urllib.request
 import uuid
 
+from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.financial import round2, round4
-from app.models.models import ConfiguracionNegocio, Venta
+from app.models.models import ConfiguracionNegocio, Usuario, Venta
 
 logger = logging.getLogger("carmenza.dte")
 
@@ -42,9 +50,92 @@ def _solo_digitos(val: str | None) -> str:
     return re.sub(r"\D+", "", val or "")
 
 
+def _is_valid_fel_base_url(url: str) -> bool:
+    parsed = urllib.parse.urlparse(url.strip())
+    if parsed.scheme == "https" and parsed.netloc:
+        return True
+    if not settings.is_production and parsed.scheme == "http" and parsed.hostname in ("localhost", "127.0.0.1"):
+        return True
+    return False
+
+
+def _resolve_public_url(base_url: str, maybe_relative: str | None) -> str | None:
+    if not maybe_relative:
+        return None
+    raw = str(maybe_relative).strip()
+    if not raw:
+        return None
+    joined = urllib.parse.urljoin(base_url.rstrip("/") + "/", raw)
+    parsed = urllib.parse.urlparse(joined)
+    if parsed.scheme in ("https", "http") and parsed.netloc:
+        return joined
+    return None
+
+
+def fel_esta_configurado() -> bool:
+    base = settings.FEL_API_BASE_URL.strip()
+    return bool(
+        settings.FEL_ENABLED
+        and base
+        and _is_valid_fel_base_url(base)
+        and settings.FEL_TENANT_ID.strip()
+    )
+
+
+def _fel_headers(include_auth: bool = True) -> dict[str, str]:
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+    }
+    if include_auth:
+        headers["X-Tenant-Id"] = settings.FEL_TENANT_ID.strip()
+        if settings.FEL_API_KEY.strip():
+            headers["X-API-Key"] = settings.FEL_API_KEY.strip()
+    return headers
+
+
+def _fel_request(method: str, path: str, body: dict | None = None, include_auth: bool = True) -> dict:
+    base = settings.FEL_API_BASE_URL.strip().rstrip("/")
+    if not base or not _is_valid_fel_base_url(base):
+        raise HTTPException(
+            status_code=503,
+            detail="FEL_API_BASE_URL no configurada o insegura (requiere HTTPS en producción).",
+        )
+    if include_auth and not settings.FEL_TENANT_ID.strip():
+        raise HTTPException(status_code=503, detail="FEL_TENANT_ID no está configurado en el servidor.")
+
+    url = f"{base}/{path.lstrip('/')}"
+    data_bytes = json.dumps(body).encode("utf-8") if body is not None else None
+    req = urllib.request.Request(url, data=data_bytes, method=method.upper(), headers=_fel_headers(include_auth))
+    timeout = max(5, int(settings.FEL_TIMEOUT_SECONDS or 20))
+
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8", errors="ignore")
+            return json.loads(raw) if raw.strip() else {}
+    except urllib.error.HTTPError as exc:
+        err_body = exc.read().decode("utf-8", errors="ignore")
+        logger.error("FEL-SV HTTPError method=%s path=%s status=%s body=%s", method, path, exc.code, err_body[:500])
+        detail_msg = f"El proveedor FEL rechazó la operación (HTTP {exc.code})."
+        try:
+            parsed_err = json.loads(err_body)
+            if isinstance(parsed_err, dict) and parsed_err.get("detail"):
+                detail_msg = str(parsed_err["detail"])[:300]
+            elif isinstance(parsed_err, dict) and parsed_err.get("message"):
+                detail_msg = str(parsed_err["message"])[:300]
+        except Exception:
+            pass
+        raise HTTPException(status_code=502, detail=detail_msg)
+    except HTTPException:
+        raise
+    except Exception:
+        logger.exception("Error de conexión hacia API FEL-SV path=%s", path)
+        raise HTTPException(status_code=502, detail="No se pudo conectar con la API de Facturación Electrónica FEL-SV.")
+
+
 def preparar_dte_venta(db: Session, venta: Venta) -> None:
     """
-    Asigna identificadores oficiales de Hacienda (codigoGeneracion y numeroControl) a la venta
+    Asigna identificadores oficiales DTE 2.0 (codigoGeneracion y numeroControl)
     justo después de `db.flush()` (cuando ya existe `venta.id_venta`).
     """
     dte_tipo = MAP_TIPO_COMPROBANTE_DTE.get(venta.tipo_comprobante)
@@ -63,15 +154,108 @@ def preparar_dte_venta(db: Session, venta: Venta) -> None:
     venta.dte_estado = "PENDIENTE_TRANSMISION"
 
 
-def construir_json_dte(db: Session, venta: Venta) -> dict:
+def construir_payload_fel_emit(db: Session, venta: Venta) -> dict:
     """
-    Construye el documento JSON siguiendo el esquema oficial del Ministerio de Hacienda SV
-    para FE (01) y CCF (03), listo para firma JWS y transmisión al API de recepción.
+    Construye el payload exacto para `POST /api/Dtes/emit` según MANUAL_INTEGRACION_POS.md (Sec. 3 y 4.1).
+    - Emisor inyectado automáticamente por FEL-SV desde el Tenant.
+    - Dirección con `catMunicipio` de 4 dígitos (depto + municipio) y `texto`.
+    - FE (01) < $25,000 sin documento del cliente -> `receptor: null` (Aviso Mandatario DGII).
+    - CCF (03) envía `precioUni` con IVA incluido (FEL-SV lo convierte a neto / 1.13).
     """
     cfg = db.query(ConfiguracionNegocio).filter(ConfiguracionNegocio.id_configuracion == 1).first()
     dte_tipo = venta.dte_tipo or MAP_TIPO_COMPROBANTE_DTE.get(venta.tipo_comprobante, "01")
     es_ccf = dte_tipo == "03"
-    version = 3 if es_ccf else 1
+    numero_control = venta.dte_numero_control or f"DTE-{dte_tipo}-M001P001-{venta.id_venta:015d}"
+    codigo_generacion = venta.dte_codigo_generacion or str(uuid.uuid4()).upper()
+    ambiente = cfg.dte_ambiente if cfg and cfg.dte_ambiente else "00"
+    total_pagar = round2(Decimal(venta.total))
+
+    cli = venta.cliente
+    doc_digits = _solo_digitos(cli.documento) if cli else ""
+    depto = (cli.cod_departamento if cli and cli.cod_departamento else "14").zfill(2)[:2]
+    muni = (cli.cod_municipio if cli and cli.cod_municipio else "20").zfill(2)[:2]
+    cat_muni_4 = f"{depto}{muni}"
+
+    # Regla DTE 2.0 (Sec. 3.5): FE (01) < $25,000 sin documento/correo -> receptor = null
+    if dte_tipo == "01" and total_pagar < Decimal("25000.00") and not doc_digits and (not cli or not cli.correo):
+        receptor = None
+        receptor_doc = ""
+        receptor_nombre = "Consumidor Final"
+    else:
+        tipo_doc = (
+            cli.tipo_documento_mh
+            if (cli and cli.tipo_documento_mh)
+            else ("36" if (es_ccf or len(doc_digits) == 14) else "13")
+        )
+        receptor_nombre = cli.nombre if cli else "Consumidor Final"
+        receptor_doc = doc_digits
+        receptor = {
+            "tipoDocumento": tipo_doc,
+            "numDocumento": doc_digits or None,
+            "nombre": receptor_nombre,
+            "direccion": {
+                "catMunicipio": cat_muni_4,
+                "texto": (cli.direccion if cli and cli.direccion else "La Unión, El Salvador"),
+            },
+        }
+        if cli and cli.telefono:
+            receptor["telefono"] = _solo_digitos(cli.telefono)
+        if cli and cli.correo:
+            receptor["correo"] = cli.correo.strip()
+        if es_ccf:
+            receptor["nrc"] = _solo_digitos(cli.nrc) if cli and cli.nrc else None
+            receptor["codActividad"] = cli.cod_actividad if cli and cli.cod_actividad else "10005"
+            receptor["descActividad"] = (cli.desc_actividad or cli.giro or "Otros") if cli else "Otros"
+            if cli and cli.nombre_comercial:
+                receptor["nombreComercial"] = cli.nombre_comercial
+
+    cuerpo = []
+    for d in venta.detalles:
+        item_obj = {
+            "tipoItem": 1,
+            "codigo": d.producto.sku_interno if d.producto else str(d.id_producto),
+            "descripcion": f"{d.producto.nombre if d.producto else 'Artículo'} ({d.presentacion})",
+            "cantidad": float(d.cantidad_vendida),
+            "uniMedida": 59,
+            "precioUni": float(round4(Decimal(d.precio_unitario))),
+        }
+        if Decimal(d.descuento) > 0:
+            item_obj["montoDescu"] = float(round2(Decimal(d.descuento)))
+        cuerpo.append(item_obj)
+
+    raw_dte = {
+        "identificacion": {
+            "ambiente": ambiente,
+            "tipoDte": dte_tipo,
+            "numeroControl": numero_control,
+            "codigoGeneracion": codigo_generacion,
+        },
+        "receptor": receptor,
+        "cuerpoDocumento": cuerpo,
+        "resumen": {
+            "condicionOperacion": 2 if venta.metodo_pago == "Credito" else 1,
+            "formaPago": MAP_METODO_PAGO_MH.get(venta.metodo_pago, "01"),
+        },
+    }
+
+    return {
+        "rawDteJson": json.dumps(raw_dte, ensure_ascii=False),
+        "tipoDte": dte_tipo,
+        "numeroControl": numero_control,
+        "receptorDocumento": receptor_doc,
+        "receptorNombre": receptor_nombre,
+        "montoTotal": float(total_pagar),
+    }
+
+
+def construir_json_dte(db: Session, venta: Venta) -> dict:
+    """
+    Devuelve la vista previa oficial completa del DTE (esquema MH + payload exacto FEL-SV v2.1).
+    """
+    cfg = db.query(ConfiguracionNegocio).filter(ConfiguracionNegocio.id_configuracion == 1).first()
+    dte_tipo = venta.dte_tipo or MAP_TIPO_COMPROBANTE_DTE.get(venta.tipo_comprobante, "01")
+    es_ccf = dte_tipo == "03"
+    version = 4 if es_ccf else 2  # Normativa DTE 2.0 (fe-f-v2 / fe-ccf-v4)
     fecha_emision = (venta.fecha_hora or datetime.now()).strftime("%Y-%m-%d")
     hora_emision = (venta.fecha_hora or datetime.now()).strftime("%H:%M:%S")
 
@@ -83,8 +267,6 @@ def construir_json_dte(db: Session, venta: Venta) -> dict:
         "codigoGeneracion": venta.dte_codigo_generacion or str(uuid.uuid4()).upper(),
         "tipoModelo": 1,
         "tipoOperacion": 1,
-        "tipoContingencia": None,
-        "motivoContin": None,
         "fecEmi": fecha_emision,
         "horEmi": hora_emision,
         "tipoMoneda": "USD",
@@ -101,7 +283,6 @@ def construir_json_dte(db: Session, venta: Venta) -> dict:
             else "Venta al por menor de artículos de ferretería, pinturas y productos de vidrio"
         ),
         "nombreComercial": cfg.nombre_comercial if cfg else "Ferretería La Carmenza",
-        "tipoEstablecimiento": "01",
         "direccion": {
             "departamento": (cfg.cod_departamento if cfg and cfg.cod_departamento else "14"),
             "municipio": (cfg.cod_municipio if cfg and cfg.cod_municipio else "20"),
@@ -109,8 +290,6 @@ def construir_json_dte(db: Session, venta: Venta) -> dict:
         },
         "telefono": _solo_digitos(cfg.telefono if cfg else "") or "00000000",
         "correo": (cfg.correo if cfg and cfg.correo else "facturacion@ferreterialacarmenza.com"),
-        "codEstableMH": (cfg.cod_establecimiento_mh if cfg else "M001"),
-        "codPuntoVentaMH": (cfg.cod_punto_venta_mh if cfg else "P001"),
     }
 
     cli = venta.cliente
@@ -153,101 +332,210 @@ def construir_json_dte(db: Session, venta: Venta) -> dict:
             "correo": cli.correo if cli else None,
         }
 
-    cuerpo = []
-    for idx, d in enumerate(venta.detalles, start=1):
-        sub_total = round2(Decimal(d.subtotal))
-        precio_u = round4(Decimal(d.precio_unitario))
-        if es_ccf:
-            venta_gravada = round2(sub_total / Decimal("1.13"))
-            precio_u_neto = round4(precio_u / Decimal("1.13"))
-            cuerpo.append({
-                "numItem": idx,
-                "tipoItem": 1,
-                "cantidad": float(d.cantidad_vendida),
-                "codigo": d.producto.sku_interno if d.producto else str(d.id_producto),
-                "uniMedida": 59,  # Unidad (CAT-014)
-                "descripcion": f"{d.producto.nombre if d.producto else 'Artículo'} ({d.presentacion})",
-                "precioUni": float(precio_u_neto),
-                "montoDescu": float(round2(Decimal(d.descuento))),
-                "ventaNoSuj": 0.0,
-                "ventaExenta": 0.0,
-                "ventaGravada": float(venta_gravada),
-                "tributos": ["20"],  # IVA 13%
-            })
-        else:
-            iva_item = round2(sub_total - (sub_total / Decimal("1.13")))
-            cuerpo.append({
-                "numItem": idx,
-                "tipoItem": 1,
-                "cantidad": float(d.cantidad_vendida),
-                "codigo": d.producto.sku_interno if d.producto else str(d.id_producto),
-                "uniMedida": 59,
-                "descripcion": f"{d.producto.nombre if d.producto else 'Artículo'} ({d.presentacion})",
-                "precioUni": float(precio_u),
-                "montoDescu": float(round2(Decimal(d.descuento))),
-                "ventaNoSuj": 0.0,
-                "ventaExenta": 0.0,
-                "ventaGravada": float(sub_total),
-                "tributos": None,
-                "ivaItem": float(iva_item),
-            })
-
     total_pagar = round2(Decimal(venta.total))
+    fel_payload = construir_payload_fel_emit(db, venta)
     resumen = {
-        "totalNoSuj": 0.0,
-        "totalExenta": 0.0,
         "totalGravada": float(round2(Decimal(venta.subtotal) if es_ccf else total_pagar)),
-        "subTotalVentas": float(round2(Decimal(venta.subtotal) if es_ccf else total_pagar)),
-        "descuNoSuj": 0.0,
-        "descuExenta": 0.0,
-        "descuGravada": float(round2(Decimal(venta.descuento))),
-        "totalDescu": float(round2(Decimal(venta.descuento))),
         "tributos": (
             [{"codigo": "20", "descripcion": "Impuesto al Valor Agregado 13%", "valor": float(round2(Decimal(venta.impuesto)))}]
             if es_ccf
             else None
         ),
-        "subTotal": float(round2(Decimal(venta.subtotal) if es_ccf else total_pagar)),
-        "ivaRete1": 0.0,
-        "reteRenta": 0.0,
         "montoTotalOperacion": float(total_pagar),
         "totalPagar": float(total_pagar),
         "totalIva": float(round2(Decimal(venta.impuesto))) if not es_ccf else None,
         "condicionOperacion": 2 if venta.metodo_pago == "Credito" else 1,
-        "pagos": [
-            {
-                "codigo": MAP_METODO_PAGO_MH.get(venta.metodo_pago, "01"),
-                "montoPago": float(total_pagar),
-                "referencia": None,
-                "plazo": "01" if venta.metodo_pago == "Credito" else None,
-                "periodo": 30 if venta.metodo_pago == "Credito" else None,
-            }
-        ],
     }
 
     return {
         "identificacion": identificacion,
         "emisor": emisor,
         "receptor": receptor,
-        "cuerpoDocumento": cuerpo,
         "resumen": resumen,
+        "felEmitPayload": fel_payload,
+    }
+
+
+def obtener_enlaces_publicos_dte(db: Session, venta: Venta) -> dict:
+    """Llama `GET /api/Dtes/{dteId}/public-link` y guarda pdfUrl, jsonUrl y ticketUrl firmados HMAC."""
+    if not venta.dte_id_remoto:
+        raise HTTPException(status_code=400, detail="Esta venta aún no tiene un dteId emitido en FEL-SV.")
+    base = settings.FEL_API_BASE_URL.strip()
+    data = _fel_request("GET", f"/api/Dtes/{urllib.parse.quote(venta.dte_id_remoto, safe='')}/public-link")
+
+    pdf_url = _resolve_public_url(base, data.get("pdfUrl") or data.get("pdf_url"))
+    json_url = _resolve_public_url(base, data.get("jsonUrl") or data.get("json_url"))
+    ticket_url = _resolve_public_url(base, data.get("ticketUrl") or data.get("ticket_url"))
+
+    if pdf_url:
+        venta.dte_pdf_url = pdf_url
+    if json_url:
+        venta.dte_json_url = json_url
+    if ticket_url:
+        venta.dte_ticket_url = ticket_url
+
+    return {
+        "dte_id_remoto": venta.dte_id_remoto,
+        "pdf_url": venta.dte_pdf_url,
+        "json_url": venta.dte_json_url,
+        "ticket_url": venta.dte_ticket_url,
+    }
+
+
+def emitir_dte_fel(db: Session, venta: Venta) -> dict:
+    """Ejecuta `POST /api/Dtes/emit` contra FEL-SV v2.1, actualiza la venta y obtiene enlaces públicos."""
+    if not venta.dte_tipo:
+        preparar_dte_venta(db, venta)
+    if not venta.dte_tipo:
+        raise HTTPException(status_code=400, detail=f"El tipo '{venta.tipo_comprobante}' no genera DTE fiscal.")
+
+    payload = construir_payload_fel_emit(db, venta)
+    resp = _fel_request("POST", "/api/Dtes/emit", body=payload)
+
+    dte_id = str(resp.get("dteId") or resp.get("id") or resp.get("dte_id") or "").strip() or None
+    sello = str(resp.get("selloRecibido") or resp.get("sello_recibido") or "").strip() or None
+    estado_remoto = str(resp.get("estado") or resp.get("status") or "").strip().upper()
+
+    if dte_id:
+        venta.dte_id_remoto = dte_id
+    if sello:
+        venta.dte_sello_recibido = sello
+
+    if estado_remoto in ("PROCESADO", "PROCESSED", "ACEPTADO", "APROBADO") or sello:
+        venta.dte_estado = "PROCESADO"
+    elif "CONTING" in estado_remoto or estado_remoto in ("EN_COLA", "QUEUED", "PENDIENTE"):
+        venta.dte_estado = "CONTINGENCIA"
+    elif estado_remoto in ("RECHAZADO", "REJECTED", "ERROR"):
+        venta.dte_estado = "RECHAZADO"
+    else:
+        venta.dte_estado = "PROCESADO" if dte_id else "PENDIENTE_TRANSMISION"
+
+    venta.dte_fecha_procesamiento = datetime.now()
+    venta.dte_respuesta_json = resp
+
+    # Si tenemos dteId, solicitamos los enlaces firmados HMAC (PDF A4 / JSON / Ticket 80mm)
+    if venta.dte_id_remoto:
+        try:
+            obtener_enlaces_publicos_dte(db, venta)
+        except Exception:
+            logger.warning("No se pudieron obtener enlaces públicos FEL para venta=%s", venta.id_venta)
+
+    return {
+        "id_venta": venta.id_venta,
+        "dte_id_remoto": venta.dte_id_remoto,
+        "dte_tipo": venta.dte_tipo,
+        "dte_codigo_generacion": venta.dte_codigo_generacion,
+        "dte_numero_control": venta.dte_numero_control,
+        "dte_sello_recibido": venta.dte_sello_recibido,
+        "dte_estado": venta.dte_estado,
+        "dte_pdf_url": venta.dte_pdf_url,
+        "dte_json_url": venta.dte_json_url,
+        "dte_ticket_url": venta.dte_ticket_url,
     }
 
 
 def transmitir_dte_si_habilitado(db: Session, venta: Venta) -> None:
     """
-    Punto único de integración futura con el API del Ministerio de Hacienda / Firmador.
-    Mientras `habilitar_dte` sea False o no existan credenciales MH_DTE_*, deja el documento
-    listo en `PENDIENTE_TRANSMISION` sin interrumpir el cobro POS ni el despacho Web.
+    Hook automático llamado al finalizar ventas POS o despachar Pedidos Web.
+    Nunca lanza excepción no controlada para garantizar continuidad de caja.
     """
     if venta.dte_estado != "PENDIENTE_TRANSMISION":
         return
-    cfg = db.query(ConfiguracionNegocio).filter(ConfiguracionNegocio.id_configuracion == 1).first()
-    if not cfg or not cfg.habilitar_dte:
+    if not fel_esta_configurado():
         return
-    logger.info(
-        "DTE listo para transmisión futura: venta=%s tipo=%s codigo=%s",
-        venta.id_venta,
-        venta.dte_tipo,
-        venta.dte_codigo_generacion,
+    try:
+        emitir_dte_fel(db, venta)
+    except HTTPException as exc:
+        venta.dte_estado = "ERROR_TRANSMISION"
+        venta.dte_respuesta_json = {"error": exc.detail, "status_code": exc.status_code}
+        logger.warning("Transmisión FEL fallida (venta=%s conservada para reintento): %s", venta.id_venta, exc.detail)
+    except Exception:
+        venta.dte_estado = "ERROR_TRANSMISION"
+        logger.exception("Error inesperado en transmisión FEL automática para venta=%s", venta.id_venta)
+
+
+def consultar_dte_fel(db: Session, venta: Venta) -> dict:
+    """Consulta estado y Sello de Recepción en tiempo real ante MH (`POST /api/Dtes/consult`)."""
+    if not venta.dte_tipo or not venta.dte_codigo_generacion:
+        raise HTTPException(status_code=400, detail="Esta venta no posee código de generación DTE.")
+    resp = _fel_request(
+        "POST",
+        "/api/Dtes/consult",
+        body={"tipoDte": venta.dte_tipo, "codigoGeneracion": venta.dte_codigo_generacion},
     )
+    sello = str(resp.get("selloRecibido") or resp.get("sello_recibido") or "").strip() or None
+    estado_remoto = str(resp.get("estado") or resp.get("status") or "").strip().upper()
+    if sello:
+        venta.dte_sello_recibido = sello
+        venta.dte_estado = "PROCESADO"
+    elif estado_remoto in ("PROCESADO", "INVALIDADO", "RECHAZADO", "CONTINGENCIA"):
+        venta.dte_estado = estado_remoto
+    venta.dte_respuesta_json = resp
+    return {
+        "id_venta": venta.id_venta,
+        "dte_estado": venta.dte_estado,
+        "dte_sello_recibido": venta.dte_sello_recibido,
+        "respuesta": resp,
+    }
+
+
+def enviar_correo_dte_fel(db: Session, venta: Venta, email_override: str | None = None) -> dict:
+    """Reenvía `.json` oficial y `.pdf` A4 al correo del receptor (`POST /api/Dtes/{dteId}/send-email`)."""
+    if not venta.dte_id_remoto:
+        raise HTTPException(status_code=400, detail="La venta aún no ha sido emitida en FEL-SV.")
+    body = {"email": email_override.strip()} if (email_override and email_override.strip()) else {}
+    return _fel_request("POST", f"/api/Dtes/{urllib.parse.quote(venta.dte_id_remoto, safe='')}/send-email", body=body)
+
+
+def invalidar_dte_fel(db: Session, venta: Venta, motivo: str, admin: Usuario) -> dict | None:
+    """Emite Evento de Invalidación v3 (`POST /api/Invalidation`) cuando se anula una venta procesada."""
+    if not fel_esta_configurado() or not venta.dte_id_remoto or venta.dte_estado not in ("PROCESADO", "CONTINGENCIA"):
+        return None
+
+    cfg = db.query(ConfiguracionNegocio).filter(ConfiguracionNegocio.id_configuracion == 1).first()
+    cli = venta.cliente
+    doc_resp = _solo_digitos(cfg.nit if cfg else "") or "00000000000000"
+    doc_sol = _solo_digitos(cli.documento if cli else "") or "000000000"
+    tip_doc_sol = (cli.tipo_documento_mh if cli and cli.tipo_documento_mh else ("36" if len(doc_sol) == 14 else "13"))
+
+    body = {
+        "dteId": venta.dte_id_remoto,
+        "tipoAnulacion": 2,
+        "motivoAnulacion": motivo.strip()[:250],
+        "nombreResponsable": admin.nombre_completo,
+        "tipDocResponsable": "36",
+        "numDocResponsable": doc_resp,
+        "nombreSolicita": cli.nombre if cli else "Consumidor Final",
+        "tipDocSolicita": tip_doc_sol,
+        "numDocSolicita": doc_sol,
+        "codigoGeneracionR": None,
+    }
+    resp = _fel_request("POST", "/api/Invalidation", body=body)
+    venta.dte_estado = "INVALIDADO"
+    venta.dte_respuesta_json = resp
+    return resp
+
+
+def consultar_salud_y_contingencia_fel() -> dict:
+    if not fel_esta_configurado():
+        return {"habilitado": False, "salud": "NO_CONFIGURADO", "contingencia_activa": False}
+    salud = _fel_request("GET", "/health", include_auth=False)
+    cont = _fel_request("GET", "/api/Contingency/active", include_auth=True)
+    return {
+        "habilitado": True,
+        "api_url": settings.FEL_API_BASE_URL.strip(),
+        "salud": salud,
+        "contingencia": cont,
+    }
+
+
+def iniciar_contingencia_fel(codigo_motivo: str, descripcion_motivo: str) -> dict:
+    return _fel_request(
+        "POST",
+        "/api/Contingency/start",
+        body={"codigoMotivo": codigo_motivo, "descripcionMotivo": descripcion_motivo.strip()},
+    )
+
+
+def detener_contingencia_fel() -> dict:
+    return _fel_request("POST", "/api/Contingency/stop", body={})

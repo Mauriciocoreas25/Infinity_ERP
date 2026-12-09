@@ -409,33 +409,47 @@ def listar_mis_pedidos_web(
         .limit(100)
         .all()
     )
-    return [
-        {
-            "id_pedido_web": p.id_pedido_web,
-            "codigo_pedido": p.codigo_pedido,
-            "tipo_comprobante": p.tipo_comprobante,
-            "tipo_entrega": p.tipo_entrega,
-            "direccion_entrega": p.direccion_entrega,
-            "metodo_pago": p.metodo_pago,
-            "estado_pago": p.estado_pago,
-            "estado_pedido": p.estado_pedido,
-            "url_pago_wompi": p.url_pago_wompi,
-            "subtotal": p.subtotal,
-            "costo_envio": p.costo_envio,
-            "total": p.total,
-            "fecha_creacion": p.fecha_creacion,
-            "items": [
-                {
-                    "producto": d.producto.nombre if d.producto else "",
-                    "presentacion": d.presentacion,
-                    "cantidad": d.cantidad,
-                    "subtotal": d.subtotal,
-                }
-                for d in p.detalles
-            ],
-        }
-        for p in rows
-    ]
+    venta_ids = [p.id_venta for p in rows if p.id_venta]
+    ventas_map = (
+        {v.id_venta: v for v in db.query(Venta).filter(Venta.id_venta.in_(venta_ids)).all()}
+        if venta_ids
+        else {}
+    )
+    resultado = []
+    for p in rows:
+        v = ventas_map.get(p.id_venta) if p.id_venta else None
+        resultado.append(
+            {
+                "id_pedido_web": p.id_pedido_web,
+                "codigo_pedido": p.codigo_pedido,
+                "tipo_comprobante": p.tipo_comprobante,
+                "tipo_entrega": p.tipo_entrega,
+                "direccion_entrega": p.direccion_entrega,
+                "metodo_pago": p.metodo_pago,
+                "estado_pago": p.estado_pago,
+                "estado_pedido": p.estado_pedido,
+                "url_pago_wompi": p.url_pago_wompi,
+                "dte_estado": v.dte_estado if v else None,
+                "dte_numero_control": v.dte_numero_control if v else None,
+                "dte_sello_recibido": v.dte_sello_recibido if v else None,
+                "dte_pdf_url": v.dte_pdf_url if v else None,
+                "dte_json_url": v.dte_json_url if v else None,
+                "subtotal": p.subtotal,
+                "costo_envio": p.costo_envio,
+                "total": p.total,
+                "fecha_creacion": p.fecha_creacion,
+                "items": [
+                    {
+                        "producto": d.producto.nombre if d.producto else "",
+                        "presentacion": d.presentacion,
+                        "cantidad": d.cantidad,
+                        "subtotal": d.subtotal,
+                    }
+                    for d in p.detalles
+                ],
+            }
+        )
+    return resultado
 
 
 # =============================================================================

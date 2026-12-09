@@ -81,13 +81,14 @@
                 <th>Pago</th>
                 <th style="text-align:right;">Total ($)</th>
                 <th>Estado</th>
+                <th>FEL / DTE</th>
                 <th>Acciones</th>
             </tr>
         </thead>
         <tbody>
             @if (_ventas.Count == 0)
             {
-                <tr><td colspan="8" style="text-align:center; padding:26px; color:var(--text-muted);">No se encontraron ventas en el rango seleccionado.</td></tr>
+                <tr><td colspan="9" style="text-align:center; padding:26px; color:var(--text-muted);">No se encontraron ventas en el rango seleccionado.</td></tr>
             }
             @foreach (var v in _ventas)
             {
@@ -100,6 +101,18 @@
                     <td class="num" style="text-align:right; font-weight:700;">$@v.Total.ToString("N2")</td>
                     <td>
                         <span class="badge @(v.Estado == "Completada" ? "badge-ok" : (v.Estado == "Pendiente" ? "badge-warn" : "badge-danger"))">@v.Estado</span>
+                    </td>
+                    <td>
+                        @if (string.IsNullOrWhiteSpace(v.DteEstado) || v.DteEstado == "NO_APLICA")
+                        {
+                            <span style="font-size:11px; color:var(--text-muted);">Interno</span>
+                        }
+                        else
+                        {
+                            <span class="badge @(v.DteEstado == "PROCESADO" ? "badge-ok" : (v.DteEstado == "INVALIDADO" || v.DteEstado == "RECHAZADO" ? "badge-danger" : "badge-warn"))">
+                                @v.DteEstado
+                            </span>
+                        }
                     </td>
                     <td style="display:flex; gap:6px;">
                         <button class="btn" style="padding:4px 8px; font-size:12px;" @onclick="() => VerDetalleAsync(v.IdVenta)">
@@ -139,6 +152,52 @@
             {
                 <div class="badge badge-danger" style="width:100%; padding:8px 10px; margin-bottom:10px;">
                     Motivo de anulación: @_detalleSeleccionado.MotivoAnulacion
+                </div>
+            }
+
+            @if (!string.IsNullOrWhiteSpace(_detalleSeleccionado.DteEstado) && _detalleSeleccionado.DteEstado != "NO_APLICA")
+            {
+                <div style="background:#FAF9F5; border:1px solid var(--border-strong); border-radius:8px; padding:10px 12px; margin-bottom:12px; font-size:12px;">
+                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                        <b>Facturación Electrónica FEL-SV (DTE @_detalleSeleccionado.DteTipo)</b>
+                        <span class="badge @(_detalleSeleccionado.DteEstado == "PROCESADO" ? "badge-ok" : (_detalleSeleccionado.DteEstado == "INVALIDADO" || _detalleSeleccionado.DteEstado == "RECHAZADO" ? "badge-danger" : "badge-warn"))">
+                            @_detalleSeleccionado.DteEstado
+                        </span>
+                    </div>
+                    @if (!string.IsNullOrWhiteSpace(_detalleSeleccionado.DteNumeroControl))
+                    {
+                        <div class="mono">Control: @_detalleSeleccionado.DteNumeroControl</div>
+                    }
+                    @if (!string.IsNullOrWhiteSpace(_detalleSeleccionado.DteSelloRecibido))
+                    {
+                        <div class="mono" style="color:var(--primary);">Sello MH: @_detalleSeleccionado.DteSelloRecibido</div>
+                    }
+                    <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:8px;">
+                        @if (_detalleSeleccionado.Estado != "Anulada" && _detalleSeleccionado.DteEstado != "PROCESADO")
+                        {
+                            <button class="btn btn-primary" style="padding:4px 9px; font-size:12px;" @onclick="EmitirDteDetalleAsync">
+                                <i class="bi bi-cloud-upload"></i> Emitir / Reenviar DTE
+                            </button>
+                        }
+                        @if (!string.IsNullOrWhiteSpace(_detalleSeleccionado.DtePdfUrl))
+                        {
+                            <button class="btn" style="padding:4px 9px; font-size:12px;" @onclick="() => AbrirUrlSegura(_detalleSeleccionado.DtePdfUrl)">
+                                <i class="bi bi-file-earmark-pdf"></i> PDF A4
+                            </button>
+                        }
+                        @if (!string.IsNullOrWhiteSpace(_detalleSeleccionado.DteTicketUrl))
+                        {
+                            <button class="btn" style="padding:4px 9px; font-size:12px;" @onclick="() => AbrirUrlSegura(_detalleSeleccionado.DteTicketUrl)">
+                                <i class="bi bi-receipt"></i> Ticket 80mm
+                            </button>
+                        }
+                        @if (_detalleSeleccionado.DteEstado == "PROCESADO")
+                        {
+                            <button class="btn" style="padding:4px 9px; font-size:12px;" @onclick="EnviarCorreoDteDetalleAsync">
+                                <i class="bi bi-envelope"></i> Reenviar Correo
+                            </button>
+                        }
+                    </div>
                 </div>
             }
 
@@ -290,6 +349,37 @@
     {
         _ventaAnular = v;
         _motivoAnulacion = "";
+    }
+
+    private async Task EmitirDteDetalleAsync()
+    {
+        if (_detalleSeleccionado is null) return;
+        var (ok, msg) = await Api.EmitirDteVentaAsync(_detalleSeleccionado.IdVenta);
+        _mensaje = msg;
+        if (ok)
+        {
+            _detalleSeleccionado = await Api.ObtenerDetalleVentaAsync(_detalleSeleccionado.IdVenta);
+            await CargarAsync();
+        }
+    }
+
+    private async Task EnviarCorreoDteDetalleAsync()
+    {
+        if (_detalleSeleccionado is null) return;
+        var (_, msg) = await Api.EnviarCorreoDteVentaAsync(_detalleSeleccionado.IdVenta);
+        _mensaje = msg;
+    }
+
+    private void AbrirUrlSegura(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return;
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)) return;
+        if (uri.Scheme != Uri.UriSchemeHttps && !(uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback)) return;
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
+        }
+        catch { }
     }
 
     private async Task ConfirmarAnulacionAsync()

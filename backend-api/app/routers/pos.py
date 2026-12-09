@@ -32,7 +32,12 @@ from app.schemas.schemas import (
     MovimientoCajaRequest,
 )
 from app.services.audit_service import registrar_auditoria
-from app.services.dte_service import construir_json_dte, preparar_dte_venta, transmitir_dte_si_habilitado
+from app.services.dte_service import (
+    construir_json_dte,
+    invalidar_dte_fel,
+    preparar_dte_venta,
+    transmitir_dte_si_habilitado,
+)
 
 router = APIRouter(prefix="/api/v1", tags=["POS, Caja y Sincronización Offline"])
 
@@ -608,9 +613,14 @@ def crear_venta(
         "saldo_pendiente": saldo_pendiente,
         "cambio": venta.cambio,
         "dte_tipo": venta.dte_tipo,
+        "dte_id_remoto": venta.dte_id_remoto,
         "dte_codigo_generacion": venta.dte_codigo_generacion,
         "dte_numero_control": venta.dte_numero_control,
+        "dte_sello_recibido": venta.dte_sello_recibido,
         "dte_estado": venta.dte_estado,
+        "dte_pdf_url": venta.dte_pdf_url,
+        "dte_ticket_url": venta.dte_ticket_url,
+        "dte_json_url": venta.dte_json_url,
         "fecha_hora": venta.fecha_hora,
     }
 
@@ -657,6 +667,13 @@ def listar_ventas(
             "monto_pagado": v.monto_pagado,
             "cambio": v.cambio,
             "estado": v.estado,
+            "dte_tipo": v.dte_tipo,
+            "dte_estado": v.dte_estado,
+            "dte_numero_control": v.dte_numero_control,
+            "dte_sello_recibido": v.dte_sello_recibido,
+            "dte_pdf_url": v.dte_pdf_url,
+            "dte_ticket_url": v.dte_ticket_url,
+            "dte_json_url": v.dte_json_url,
             "fecha_hora": v.fecha_hora,
             "items_count": len(v.detalles),
         }
@@ -685,10 +702,14 @@ def obtener_detalle_venta(id_venta: int, db: Session = Depends(get_db), _: Usuar
         "estado": v.estado,
         "motivo_anulacion": v.motivo_anulacion,
         "dte_tipo": v.dte_tipo,
+        "dte_id_remoto": v.dte_id_remoto,
         "dte_codigo_generacion": v.dte_codigo_generacion,
         "dte_numero_control": v.dte_numero_control,
         "dte_estado": v.dte_estado,
         "dte_sello_recibido": v.dte_sello_recibido,
+        "dte_pdf_url": v.dte_pdf_url,
+        "dte_ticket_url": v.dte_ticket_url,
+        "dte_json_url": v.dte_json_url,
         "fecha_hora": v.fecha_hora,
         "detalles": [
             {
@@ -740,6 +761,14 @@ def anular_venta(
     venta.motivo_anulacion = payload.motivo.strip()
     venta.id_usuario_anula = admin.id_usuario
 
+    # Invalidación v3 automática en FEL-SV si la venta ya tenía DTE procesado en Hacienda
+    dte_invalidado = False
+    try:
+        inv_res = invalidar_dte_fel(db, venta, payload.motivo.strip(), admin)
+        dte_invalidado = inv_res is not None
+    except HTTPException as exc:
+        venta.dte_respuesta_json = {"error_invalidacion": exc.detail}
+
     # Integridad: cancelar CuentaPorCobrar vinculada (si la venta fue a crédito o anticipo)
     cxc = lock_query(db.query(CuentaPorCobrar).filter(CuentaPorCobrar.id_venta == venta.id_venta), db).first()
     if cxc and cxc.estado != "Anulada":
@@ -784,11 +813,20 @@ def anular_venta(
         "ANULAR_VENTA",
         "Venta",
         venta.id_venta,
-        {"num_comprobante": venta.num_comprobante, "motivo": payload.motivo.strip(), "cxc_anulada": bool(cxc)},
+        {
+            "num_comprobante": venta.num_comprobante,
+            "motivo": payload.motivo.strip(),
+            "cxc_anulada": bool(cxc),
+            "dte_invalidado": dte_invalidado,
+        },
         ip_origen=get_client_ip(request),
     )
     db.commit()
-    return {"message": f"Venta {venta.num_comprobante} anulada y stock reintegrado."}
+    return {
+        "message": f"Venta {venta.num_comprobante} anulada y stock reintegrado.",
+        "dte_estado": venta.dte_estado,
+        "dte_invalidado": dte_invalidado,
+    }
 
 
 @router.get("/sync/catalogo")

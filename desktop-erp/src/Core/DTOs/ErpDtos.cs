@@ -117,6 +117,12 @@ public sealed class VentaCreadaDto
     [JsonPropertyName("monto_abonado")] public decimal MontoAbonado { get; set; }
     [JsonPropertyName("saldo_pendiente")] public decimal SaldoPendiente { get; set; }
     [JsonPropertyName("cambio")] public decimal Cambio { get; set; }
+    [JsonPropertyName("dte_tipo")] public string? DteTipo { get; set; }
+    [JsonPropertyName("dte_numero_control")] public string? DteNumeroControl { get; set; }
+    [JsonPropertyName("dte_sello_recibido")] public string? DteSelloRecibido { get; set; }
+    [JsonPropertyName("dte_estado")] public string? DteEstado { get; set; }
+    [JsonPropertyName("dte_pdf_url")] public string? DtePdfUrl { get; set; }
+    [JsonPropertyName("dte_ticket_url")] public string? DteTicketUrl { get; set; }
     public bool EsOffline { get; set; }
 }
 
@@ -383,6 +389,13 @@ public sealed class VentaHistorialDto
     [JsonPropertyName("monto_pagado")] public decimal MontoPagado { get; set; }
     [JsonPropertyName("cambio")] public decimal Cambio { get; set; }
     [JsonPropertyName("estado")] public string Estado { get; set; } = "Completada";
+    [JsonPropertyName("dte_tipo")] public string? DteTipo { get; set; }
+    [JsonPropertyName("dte_estado")] public string? DteEstado { get; set; }
+    [JsonPropertyName("dte_numero_control")] public string? DteNumeroControl { get; set; }
+    [JsonPropertyName("dte_sello_recibido")] public string? DteSelloRecibido { get; set; }
+    [JsonPropertyName("dte_pdf_url")] public string? DtePdfUrl { get; set; }
+    [JsonPropertyName("dte_ticket_url")] public string? DteTicketUrl { get; set; }
+    [JsonPropertyName("dte_json_url")] public string? DteJsonUrl { get; set; }
     [JsonPropertyName("fecha_hora")] public DateTime FechaHora { get; set; }
     [JsonPropertyName("items_count")] public int ItemsCount { get; set; }
 }
@@ -416,6 +429,14 @@ public sealed class VentaDetalleCompletoDto
     [JsonPropertyName("cambio")] public decimal Cambio { get; set; }
     [JsonPropertyName("estado")] public string Estado { get; set; } = "Completada";
     [JsonPropertyName("motivo_anulacion")] public string? MotivoAnulacion { get; set; }
+    [JsonPropertyName("dte_tipo")] public string? DteTipo { get; set; }
+    [JsonPropertyName("dte_codigo_generacion")] public string? DteCodigoGeneracion { get; set; }
+    [JsonPropertyName("dte_numero_control")] public string? DteNumeroControl { get; set; }
+    [JsonPropertyName("dte_sello_recibido")] public string? DteSelloRecibido { get; set; }
+    [JsonPropertyName("dte_estado")] public string? DteEstado { get; set; }
+    [JsonPropertyName("dte_pdf_url")] public string? DtePdfUrl { get; set; }
+    [JsonPropertyName("dte_ticket_url")] public string? DteTicketUrl { get; set; }
+    [JsonPropertyName("dte_json_url")] public string? DteJsonUrl { get; set; }
     [JsonPropertyName("fecha_hora")] public DateTime FechaHora { get; set; }
     [JsonPropertyName("detalles")] public List<VentaDetalleLineaDto> Detalles { get; set; } = new();
 }

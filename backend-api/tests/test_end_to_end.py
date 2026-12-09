@@ -713,7 +713,84 @@ def run_e2e():
             wompi_mod._cached_token = None
         print("[OK] 26. API unificada Wompi El Salvador (OAuth2 + EnlacePago + QR + WhatsApp + Webhook) en POS y Web")
 
-        # 27. A-04: Rate limiting en /auth/login
+        # 27. Integración API FEL-SV (Normativa DTE 2.0: emit + public-link + send-email + Invalidation v3)
+        prev_fel_en = app_settings.FEL_ENABLED
+        prev_fel_url = app_settings.FEL_API_BASE_URL
+        prev_fel_tid = app_settings.FEL_TENANT_ID
+        prev_fel_key = app_settings.FEL_API_KEY
+        app_settings.FEL_ENABLED = True
+        app_settings.FEL_API_BASE_URL = "https://fel-sv-demo.vercel.app"
+        app_settings.FEL_TENANT_ID = "11111111-2222-3333-4444-555555555555"
+        app_settings.FEL_API_KEY = "fel-test-api-key"
+
+        fel_calls: list[str] = []
+
+        def _fake_fel_urlopen(req, timeout=20):
+            url = req.full_url
+            fel_calls.append(f"{req.get_method()} {url}")
+            if "/api/Dtes/emit" in url:
+                assert req.get_header("X-tenant-id") == "11111111-2222-3333-4444-555555555555"
+                assert req.get_header("X-api-key") == "fel-test-api-key"
+                sent = json.loads(req.data.decode("utf-8"))
+                raw_inner = json.loads(sent["rawDteJson"])
+                assert sent["tipoDte"] == "03"
+                assert raw_inner["receptor"]["direccion"]["catMunicipio"] == "1420"
+                assert raw_inner["receptor"]["nrc"] == "1234567"
+                return _FakeHttpResp({
+                    "dteId": "dte-uuid-9999",
+                    "selloRecibido": "2026SELLOOFICIALMH9999",
+                    "estado": "PROCESADO",
+                })
+            if "/public-link" in url:
+                return _FakeHttpResp({
+                    "pdfUrl": "/public/dte/ABC?token=hmac1&format=pdf",
+                    "jsonUrl": "/public/dte/ABC?token=hmac1&format=json",
+                    "ticketUrl": "/public/dte/ABC?token=hmac1&format=ticket",
+                })
+            if "/send-email" in url:
+                return _FakeHttpResp({"sent": True})
+            if "/api/Invalidation" in url:
+                inv_body = json.loads(req.data.decode("utf-8"))
+                assert inv_body["dteId"] == "dte-uuid-9999" and inv_body["tipoAnulacion"] == 2
+                return _FakeHttpResp({"estado": "INVALIDADO"})
+            if "/api/Contingency/active" in url:
+                return _FakeHttpResp({"active": False})
+            return _FakeHttpResp({"status": "ok"})
+
+        try:
+            with patch("urllib.request.urlopen", side_effect=_fake_fel_urlopen):
+                # Emitir DTE para la venta CCF (id_venta_web)
+                r_emit = client.post(f"/api/v1/fel/ventas/{id_venta_web}/emitir", headers=admin_headers)
+                assert r_emit.status_code == 200, r_emit.text
+                emit_data = r_emit.json()
+                assert emit_data["dte_estado"] == "PROCESADO"
+                assert emit_data["dte_sello_recibido"] == "2026SELLOOFICIALMH9999"
+                assert emit_data["dte_pdf_url"].startswith("https://fel-sv-demo.vercel.app/public/dte/")
+                assert emit_data["dte_json_url"].startswith("https://fel-sv-demo.vercel.app/public/dte/")
+
+                # Cliente en Mi Cuenta ahora ve los enlaces de su Factura PDF y JSON MH
+                mis_p = client.get("/api/v1/web/mi-cuenta/pedidos", headers=carlos_headers).json()
+                assert any(p.get("dte_pdf_url") for p in mis_p), mis_p
+
+                # Reenvío por correo
+                assert client.post(f"/api/v1/fel/ventas/{id_venta_web}/enviar-correo", json={}, headers=admin_headers).status_code == 200
+
+                # Al anular la venta, se dispara Invalidación v3 automáticamente en FEL-SV
+                r_an_fel = client.post(
+                    f"/api/v1/ventas/{id_venta_web}/anular",
+                    json={"motivo": "Rescisión total solicitada por el cliente"},
+                    headers=admin_headers,
+                )
+                assert r_an_fel.status_code == 200 and r_an_fel.json()["dte_invalidado"] is True
+                assert r_an_fel.json()["dte_estado"] == "INVALIDADO"
+        finally:
+            app_settings.FEL_ENABLED = prev_fel_en
+            app_settings.FEL_API_BASE_URL = prev_fel_url
+            app_settings.FEL_TENANT_ID = prev_fel_tid
+            app_settings.FEL_API_KEY = prev_fel_key
+        print("[OK] 27. Integración API FEL-SV DTE 2.0 (emit + catMunicipio 4d + public-link + correo + Invalidación v3)")
+
+        # 28. A-04: Rate limiting en /auth/login
         rate_limiter.reset()
         got_429 = False
         for _ in range(15):
@@ -722,12 +799,12 @@ def run_e2e():
                 got_429 = True
                 break
         assert got_429, "Rate limiter no activó HTTP 429 en /auth/login"
-        print("[OK] 27. Rate limiting activo en /auth/login (HTTP 429 confirmado)")
+        print("[OK] 28. Rate limiting activo en /auth/login (HTTP 429 confirmado)")
 
     engine.dispose()
     if os.path.exists(TEST_DB):
         os.remove(TEST_DB)
-    print("\n=== TODAS LAS 27 PRUEBAS END-TO-END, DTE, WOMPI Y APPSEC PASARON AL 100% ===")
+    print("\n=== TODAS LAS 28 PRUEBAS END-TO-END, FEL-SV DTE 2.0, WOMPI Y APPSEC PASARON AL 100% ===")
 
 
 if __name__ == "__main__":

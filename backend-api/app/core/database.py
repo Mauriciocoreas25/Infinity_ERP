@@ -75,12 +75,16 @@ def ensure_schema_upgrades() -> None:
         ("clientes", "clave_hash", "VARCHAR(255) NULL", "VARCHAR(255) NULL"),
         ("clientes", "token_version", "INTEGER NOT NULL DEFAULT 1", "INTEGER NOT NULL DEFAULT 1"),
         ("clientes", "fecha_registro_web", "TIMESTAMP NULL", "DATETIME NULL"),
-        # Trazabilidad DTE en Ventas
+        # Trazabilidad DTE en Ventas (FEL-SV 2.0)
         ("ventas", "dte_tipo", "VARCHAR(4) NULL", "VARCHAR(4) NULL"),
+        ("ventas", "dte_id_remoto", "VARCHAR(64) NULL", "VARCHAR(64) NULL"),
         ("ventas", "dte_codigo_generacion", "VARCHAR(36) NULL", "VARCHAR(36) NULL"),
         ("ventas", "dte_numero_control", "VARCHAR(40) NULL", "VARCHAR(40) NULL"),
         ("ventas", "dte_sello_recibido", "VARCHAR(80) NULL", "VARCHAR(80) NULL"),
         ("ventas", "dte_estado", "VARCHAR(30) NOT NULL DEFAULT 'NO_APLICA'", "VARCHAR(30) NOT NULL DEFAULT 'NO_APLICA'"),
+        ("ventas", "dte_pdf_url", "VARCHAR(500) NULL", "VARCHAR(500) NULL"),
+        ("ventas", "dte_json_url", "VARCHAR(500) NULL", "VARCHAR(500) NULL"),
+        ("ventas", "dte_ticket_url", "VARCHAR(500) NULL", "VARCHAR(500) NULL"),
         ("ventas", "dte_fecha_procesamiento", "TIMESTAMP NULL", "DATETIME NULL"),
         ("ventas", "dte_respuesta_json", "JSON NULL", "JSON NULL"),
     ]
