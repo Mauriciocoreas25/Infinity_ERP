@@ -91,38 +91,6 @@ def ensure_schema_upgrades() -> None:
         ("ventas", "bien_titulo_remision", "VARCHAR(4) NULL", "VARCHAR(4) NULL"),
     ]
 
-    pg_sequences: list[tuple[str, str]] = [
-        ("roles", "id_rol"),
-        ("usuarios", "id_usuario"),
-        ("categorias", "id_categoria"),
-        ("marcas", "id_marca"),
-        ("unidades_medida", "id_unidad"),
-        ("productos", "id_producto"),
-        ("clientes", "id_cliente"),
-        ("proveedores", "id_proveedor"),
-        ("cortes_caja", "id_corte"),
-        ("movimientos_caja", "id_movimiento"),
-        ("ventas", "id_venta"),
-        ("detalle_ventas", "id_detalle"),
-        ("compras", "id_compra"),
-        ("detalle_compras", "id_detalle_compra"),
-        ("cotizaciones", "id_cotizacion"),
-        ("detalle_cotizaciones", "id_detalle_cot"),
-        ("pedidos_web", "id_pedido_web"),
-        ("detalle_pedidos_web", "id_detalle_web"),
-        ("cuentas_por_cobrar", "id_cxc"),
-        ("abonos_cxc", "id_abono_cxc"),
-        ("cuentas_por_pagar", "id_cxp"),
-        ("pagos_proveedores", "id_pago_prov"),
-        ("cambios_precios", "id_cambio_precio"),
-        ("kardex_inventario", "id_kardex"),
-        ("mermas_inventario", "id_merma"),
-        ("sesiones_conteo_fisico", "id_sesion_conteo"),
-        ("detalle_conteo_fisico", "id_detalle_conteo"),
-        ("enlaces_pago_wompi", "id_enlace"),
-        ("bitacora_auditoria", "id_auditoria"),
-    ]
-
     with engine.begin() as conn:
         for table_name, col_name, pg_def, sqlite_def in upgrades:
             if table_name not in tables:
@@ -135,20 +103,34 @@ def ensure_schema_upgrades() -> None:
             else:
                 conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {sqlite_def}"))
 
-        # Sincroniza secuencias SERIAL en PostgreSQL tras seeds con IDs explícitos (evita UniqueViolation en PK)
+        # Sincroniza secuencias SERIAL en PostgreSQL usando la PK real introspeccionada (evita UniqueViolation)
         if dialect == "postgresql":
-            for table_name, pk_col in pg_sequences:
-                if table_name not in tables:
+            for table_name in sorted(tables):
+                pk_info = inspector.get_pk_constraint(table_name) or {}
+                pk_cols = pk_info.get("constrained_columns") or []
+                if len(pk_cols) != 1:
                     continue
-                conn.execute(
-                    text(
-                        f"SELECT setval("
-                        f"pg_get_serial_sequence('{table_name}', '{pk_col}'), "
-                        f"COALESCE((SELECT MAX({pk_col}) FROM {table_name}), 1), "
-                        f"(SELECT COUNT(*) > 0 FROM {table_name})"
-                        f") WHERE pg_get_serial_sequence('{table_name}', '{pk_col}') IS NOT NULL"
-                    )
-                )
+                pk_col = pk_cols[0]
+                if not table_name.replace("_", "").isalnum() or not pk_col.replace("_", "").isalnum():
+                    continue
+                try:
+                    with conn.begin_nested():
+                        seq_name = conn.execute(
+                            text("SELECT pg_get_serial_sequence(:tbl, :col)"),
+                            {"tbl": table_name, "col": pk_col},
+                        ).scalar()
+                        if seq_name:
+                            conn.execute(
+                                text(
+                                    f'SELECT setval(:seq, '
+                                    f'COALESCE((SELECT MAX("{pk_col}") FROM "{table_name}"), 1), '
+                                    f'(SELECT COUNT(*) > 0 FROM "{table_name}"))'
+                                ),
+                                {"seq": seq_name},
+                            )
+                except Exception:
+                    # Nunca abortar el arranque del servidor por una tabla sin secuencia estándar
+                    pass
 
 
 def lock_query(query: Query, db: Session) -> Query:
