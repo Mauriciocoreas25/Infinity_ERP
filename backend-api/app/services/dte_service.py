@@ -29,7 +29,9 @@ from app.models.models import ConfiguracionNegocio, Usuario, Venta
 logger = logging.getLogger("carmenza.dte")
 
 MAP_TIPO_COMPROBANTE_DTE: dict[str, str] = {
+    "Ticket": "01",
     "Factura": "01",
+    "Anticipo": "01",
     "CCF": "03",
     "Remision": "04",
     "NotaCredito": "05",
@@ -165,6 +167,9 @@ def construir_payload_fel_emit(db: Session, venta: Venta) -> dict:
     cfg = db.query(ConfiguracionNegocio).filter(ConfiguracionNegocio.id_configuracion == 1).first()
     dte_tipo = venta.dte_tipo or MAP_TIPO_COMPROBANTE_DTE.get(venta.tipo_comprobante, "01")
     es_ccf = dte_tipo == "03"
+    es_nc_nd = dte_tipo in ("05", "06")
+    es_remision = dte_tipo == "04"
+    es_contribuyente_dte = es_ccf or es_nc_nd
     numero_control = venta.dte_numero_control or f"DTE-{dte_tipo}-M001P001-{venta.id_venta:015d}"
     codigo_generacion = venta.dte_codigo_generacion or str(uuid.uuid4()).upper()
     ambiente = cfg.dte_ambiente if cfg and cfg.dte_ambiente else "00"
@@ -172,6 +177,7 @@ def construir_payload_fel_emit(db: Session, venta: Venta) -> dict:
 
     cli = venta.cliente
     doc_digits = _solo_digitos(cli.documento) if cli else ""
+    nrc_digits = _solo_digitos(cli.nrc) if cli else ""
     depto = (cli.cod_departamento if cli and cli.cod_departamento else "14").zfill(2)[:2]
     muni = (cli.cod_municipio if cli and cli.cod_municipio else "20").zfill(2)[:2]
     cat_muni_4 = f"{depto}{muni}"
@@ -182,11 +188,19 @@ def construir_payload_fel_emit(db: Session, venta: Venta) -> dict:
         receptor_doc = ""
         receptor_nombre = "Consumidor Final"
     else:
-        tipo_doc = (
-            cli.tipo_documento_mh
-            if (cli and cli.tipo_documento_mh)
-            else ("36" if (es_ccf or len(doc_digits) == 14) else "13")
-        )
+        # Normalización estricta MH CAT-022:
+        # - 14 dígitos SIEMPRE es NIT ("36"), nunca DUI ("13")
+        # - CCF (03) y NC/ND (05/06) sobre contribuyente siempre usan NIT ("36": 14 dígitos o DUI homologado de 9 dígitos)
+        # - DUI ("13") solo es válido si tiene exactamente 9 dígitos
+        if es_contribuyente_dte or len(doc_digits) == 14:
+            tipo_doc = "36"
+        elif len(doc_digits) == 9:
+            tipo_doc = cli.tipo_documento_mh if (cli and cli.tipo_documento_mh in ("13", "36")) else "13"
+        elif doc_digits:
+            tipo_doc = cli.tipo_documento_mh if (cli and cli.tipo_documento_mh in ("02", "03", "37")) else "37"
+        else:
+            tipo_doc = None
+
         receptor_nombre = cli.nombre if cli else "Consumidor Final"
         receptor_doc = doc_digits
         receptor = {
@@ -202,12 +216,33 @@ def construir_payload_fel_emit(db: Session, venta: Venta) -> dict:
             receptor["telefono"] = _solo_digitos(cli.telefono)
         if cli and cli.correo:
             receptor["correo"] = cli.correo.strip()
-        if es_ccf:
-            receptor["nrc"] = _solo_digitos(cli.nrc) if cli and cli.nrc else None
+        if es_contribuyente_dte:
+            receptor["nit"] = doc_digits or None
+            receptor["nrc"] = nrc_digits or None
             receptor["codActividad"] = cli.cod_actividad if cli and cli.cod_actividad else "10005"
             receptor["descActividad"] = (cli.desc_actividad or cli.giro or "Otros") if cli else "Otros"
-            if cli and cli.nombre_comercial:
-                receptor["nombreComercial"] = cli.nombre_comercial
+            receptor["nombreComercial"] = (cli.nombre_comercial or cli.nombre) if cli else receptor_nombre
+        if es_remision:
+            receptor["bienTitulo"] = venta.bien_titulo_remision or "04"
+            if nrc_digits:
+                receptor["nrc"] = nrc_digits
+
+    doc_relacionado_list = None
+    ref_cod_gen: str | None = None
+    if es_nc_nd and venta.id_venta_referencia:
+        venta_ref = db.query(Venta).filter(Venta.id_venta == venta.id_venta_referencia).first()
+        if venta_ref:
+            ref_tipo = venta_ref.dte_tipo or MAP_TIPO_COMPROBANTE_DTE.get(venta_ref.tipo_comprobante, "03")
+            ref_cod_gen = venta_ref.dte_codigo_generacion or venta_ref.num_comprobante
+            ref_fecha = (venta_ref.fecha_hora or datetime.now()).strftime("%Y-%m-%d")
+            doc_relacionado_list = [
+                {
+                    "tipoDocumento": ref_tipo,
+                    "tipoGeneracion": 2 if venta_ref.dte_codigo_generacion else 1,
+                    "numeroDocumento": ref_cod_gen,
+                    "fechaEmision": ref_fecha,
+                }
+            ]
 
     cuerpo = []
     for d in venta.detalles:
@@ -221,6 +256,8 @@ def construir_payload_fel_emit(db: Session, venta: Venta) -> dict:
         }
         if Decimal(d.descuento) > 0:
             item_obj["montoDescu"] = float(round2(Decimal(d.descuento)))
+        if es_nc_nd and ref_cod_gen:
+            item_obj["numeroDocumento"] = ref_cod_gen
         cuerpo.append(item_obj)
 
     raw_dte = {
@@ -237,6 +274,8 @@ def construir_payload_fel_emit(db: Session, venta: Venta) -> dict:
             "formaPago": MAP_METODO_PAGO_MH.get(venta.metodo_pago, "01"),
         },
     }
+    if doc_relacionado_list:
+        raw_dte["documentoRelacionado"] = doc_relacionado_list
 
     return {
         "rawDteJson": json.dumps(raw_dte, ensure_ascii=False),
@@ -245,6 +284,76 @@ def construir_payload_fel_emit(db: Session, venta: Venta) -> dict:
         "receptorDocumento": receptor_doc,
         "receptorNombre": receptor_nombre,
         "montoTotal": float(total_pagar),
+    }
+
+
+def construir_url_qr_mh(ambiente: str, codigo_generacion: str | None, fecha_hora: datetime | None) -> str | None:
+    if not codigo_generacion:
+        return None
+    fecha_emi = (fecha_hora or datetime.now()).strftime("%Y-%m-%d")
+    amb = (ambiente or "00").strip()
+    return f"https://admin.factura.gob.sv/consultaPublica?ambiente={amb}&codGen={codigo_generacion}&fechaEmi={fecha_emi}"
+
+
+def obtener_metadatos_impresion_dte(db: Session, venta: Venta) -> dict:
+    """Devuelve emisor, receptor, QR oficial MH y detalle de error DTE para representación gráfica estándar."""
+    cfg = db.query(ConfiguracionNegocio).filter(ConfiguracionNegocio.id_configuracion == 1).first()
+    ambiente = (cfg.dte_ambiente if cfg and cfg.dte_ambiente else "00")
+    cli = venta.cliente
+
+    dte_error: str | None = None
+    if isinstance(venta.dte_respuesta_json, dict):
+        err_val = venta.dte_respuesta_json.get("error") or venta.dte_respuesta_json.get("detail")
+        if err_val:
+            dte_error = str(err_val)[:300]
+
+    doc_rel = None
+    if venta.id_venta_referencia:
+        v_ref = db.query(Venta).filter(Venta.id_venta == venta.id_venta_referencia).first()
+        if v_ref:
+            doc_rel = {
+                "id_venta": v_ref.id_venta,
+                "num_comprobante": v_ref.num_comprobante,
+                "dte_tipo": v_ref.dte_tipo,
+                "dte_codigo_generacion": v_ref.dte_codigo_generacion,
+                "dte_numero_control": v_ref.dte_numero_control,
+                "fecha_emision": (v_ref.fecha_hora or datetime.now()).strftime("%Y-%m-%d"),
+            }
+
+    return {
+        "dte_ambiente": ambiente,
+        "dte_qr_url": construir_url_qr_mh(ambiente, venta.dte_codigo_generacion, venta.fecha_hora),
+        "dte_error": dte_error,
+        "emisor": {
+            "nombre_comercial": (cfg.nombre_comercial if cfg and cfg.nombre_comercial else "Ferretería La Carmenza"),
+            "razon_social": (cfg.razon_social if cfg and cfg.razon_social else "Ferretería La Carmenza S.A. de C.V."),
+            "nit": (cfg.nit if cfg and cfg.nit else "0000-000000-000-0"),
+            "nrc": (cfg.nrc if cfg and cfg.nrc else "000000-0"),
+            "cod_actividad": (cfg.cod_actividad if cfg and cfg.cod_actividad else "47520"),
+            "desc_actividad": (
+                cfg.desc_actividad
+                if cfg and cfg.desc_actividad
+                else "Venta al por menor de artículos de ferretería"
+            ),
+            "direccion": (cfg.direccion if cfg and cfg.direccion else "Carretera Ruta Militar, Ent. Col. La Carmenza"),
+            "telefono": (cfg.telefono if cfg and cfg.telefono else ""),
+            "correo": (cfg.correo if cfg and cfg.correo else ""),
+            "cod_establecimiento_mh": (cfg.cod_establecimiento_mh if cfg and cfg.cod_establecimiento_mh else "M001"),
+            "cod_punto_venta_mh": (cfg.cod_punto_venta_mh if cfg and cfg.cod_punto_venta_mh else "P001"),
+        },
+        "receptor": {
+            "id_cliente": cli.id_cliente if cli else 1,
+            "nombre": cli.nombre if cli else "Consumidor Final",
+            "nombre_comercial": cli.nombre_comercial if cli else None,
+            "tipo_documento_mh": cli.tipo_documento_mh if cli else None,
+            "documento": cli.documento if cli else None,
+            "nrc": cli.nrc if cli else None,
+            "desc_actividad": (cli.desc_actividad or cli.giro) if cli else None,
+            "direccion": cli.direccion if cli else None,
+            "telefono": cli.telefono if cli else None,
+            "correo": cli.correo if cli else None,
+        },
+        "doc_relacionado": doc_rel,
     }
 
 

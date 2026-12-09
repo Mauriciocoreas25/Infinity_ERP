@@ -102,7 +102,48 @@ public sealed class CrearVentaRequestDto
     [JsonPropertyName("id_cliente")] public int IdCliente { get; set; } = 1;
     [JsonPropertyName("descuento_global")] public decimal DescuentoGlobal { get; set; }
     [JsonPropertyName("monto_pagado")] public decimal MontoPagado { get; set; }
+    [JsonPropertyName("id_venta_referencia")] public int? IdVentaReferencia { get; set; }
+    [JsonPropertyName("bien_titulo_remision")] public string? BienTituloRemision { get; set; }
     [JsonPropertyName("items")] public List<DetalleVentaRequestDto> Items { get; set; } = new();
+}
+
+public sealed class EmisorDteDto
+{
+    [JsonPropertyName("nombre_comercial")] public string NombreComercial { get; set; } = "Ferretería La Carmenza";
+    [JsonPropertyName("razon_social")] public string RazonSocial { get; set; } = "Ferretería La Carmenza S.A. de C.V.";
+    [JsonPropertyName("nit")] public string Nit { get; set; } = string.Empty;
+    [JsonPropertyName("nrc")] public string Nrc { get; set; } = string.Empty;
+    [JsonPropertyName("cod_actividad")] public string? CodActividad { get; set; }
+    [JsonPropertyName("desc_actividad")] public string? DescActividad { get; set; }
+    [JsonPropertyName("direccion")] public string? Direccion { get; set; }
+    [JsonPropertyName("telefono")] public string? Telefono { get; set; }
+    [JsonPropertyName("correo")] public string? Correo { get; set; }
+    [JsonPropertyName("cod_establecimiento_mh")] public string? CodEstablecimientoMh { get; set; }
+    [JsonPropertyName("cod_punto_venta_mh")] public string? CodPuntoVentaMh { get; set; }
+}
+
+public sealed class ReceptorDteDto
+{
+    [JsonPropertyName("id_cliente")] public int IdCliente { get; set; } = 1;
+    [JsonPropertyName("nombre")] public string Nombre { get; set; } = "Consumidor Final";
+    [JsonPropertyName("nombre_comercial")] public string? NombreComercial { get; set; }
+    [JsonPropertyName("tipo_documento_mh")] public string? TipoDocumentoMh { get; set; }
+    [JsonPropertyName("documento")] public string? Documento { get; set; }
+    [JsonPropertyName("nrc")] public string? Nrc { get; set; }
+    [JsonPropertyName("desc_actividad")] public string? DescActividad { get; set; }
+    [JsonPropertyName("direccion")] public string? Direccion { get; set; }
+    [JsonPropertyName("telefono")] public string? Telefono { get; set; }
+    [JsonPropertyName("correo")] public string? Correo { get; set; }
+}
+
+public sealed class DocRelacionadoDteDto
+{
+    [JsonPropertyName("id_venta")] public int IdVenta { get; set; }
+    [JsonPropertyName("num_comprobante")] public string NumComprobante { get; set; } = string.Empty;
+    [JsonPropertyName("dte_tipo")] public string? DteTipo { get; set; }
+    [JsonPropertyName("dte_codigo_generacion")] public string? DteCodigoGeneracion { get; set; }
+    [JsonPropertyName("dte_numero_control")] public string? DteNumeroControl { get; set; }
+    [JsonPropertyName("fecha_emision")] public string? FechaEmision { get; set; }
 }
 
 public sealed class VentaCreadaDto
@@ -110,19 +151,31 @@ public sealed class VentaCreadaDto
     [JsonPropertyName("id_venta")] public int IdVenta { get; set; }
     [JsonPropertyName("uuid_operacion")] public string UuidOperacion { get; set; } = string.Empty;
     [JsonPropertyName("num_comprobante")] public string NumComprobante { get; set; } = string.Empty;
+    [JsonPropertyName("tipo_comprobante")] public string TipoComprobante { get; set; } = "Ticket";
+    [JsonPropertyName("metodo_pago")] public string MetodoPago { get; set; } = "Efectivo";
     [JsonPropertyName("subtotal")] public decimal Subtotal { get; set; }
     [JsonPropertyName("impuesto")] public decimal Impuesto { get; set; }
+    [JsonPropertyName("descuento")] public decimal Descuento { get; set; }
     [JsonPropertyName("total")] public decimal Total { get; set; }
     [JsonPropertyName("monto_pagado")] public decimal MontoPagado { get; set; }
     [JsonPropertyName("monto_abonado")] public decimal MontoAbonado { get; set; }
     [JsonPropertyName("saldo_pendiente")] public decimal SaldoPendiente { get; set; }
     [JsonPropertyName("cambio")] public decimal Cambio { get; set; }
     [JsonPropertyName("dte_tipo")] public string? DteTipo { get; set; }
+    [JsonPropertyName("dte_codigo_generacion")] public string? DteCodigoGeneracion { get; set; }
     [JsonPropertyName("dte_numero_control")] public string? DteNumeroControl { get; set; }
     [JsonPropertyName("dte_sello_recibido")] public string? DteSelloRecibido { get; set; }
     [JsonPropertyName("dte_estado")] public string? DteEstado { get; set; }
+    [JsonPropertyName("dte_ambiente")] public string? DteAmbiente { get; set; }
+    [JsonPropertyName("dte_qr_url")] public string? DteQrUrl { get; set; }
+    [JsonPropertyName("dte_error")] public string? DteError { get; set; }
     [JsonPropertyName("dte_pdf_url")] public string? DtePdfUrl { get; set; }
     [JsonPropertyName("dte_ticket_url")] public string? DteTicketUrl { get; set; }
+    [JsonPropertyName("dte_json_url")] public string? DteJsonUrl { get; set; }
+    [JsonPropertyName("fecha_hora")] public DateTime? FechaHora { get; set; }
+    [JsonPropertyName("emisor")] public EmisorDteDto? Emisor { get; set; }
+    [JsonPropertyName("receptor")] public ReceptorDteDto? Receptor { get; set; }
+    [JsonPropertyName("doc_relacionado")] public DocRelacionadoDteDto? DocRelacionado { get; set; }
     public bool EsOffline { get; set; }
 }
 

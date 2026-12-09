@@ -34,7 +34,9 @@ from app.schemas.schemas import (
 from app.services.audit_service import registrar_auditoria
 from app.services.dte_service import (
     construir_json_dte,
+    fel_esta_configurado,
     invalidar_dte_fel,
+    obtener_metadatos_impresion_dte,
     preparar_dte_venta,
     transmitir_dte_si_habilitado,
 )
@@ -281,6 +283,33 @@ def _procesar_venta_interna(
             detail="Solo un Administrador puede emitir Notas de Crédito o Débito.",
         )
 
+    # Validación fiscal previa DTE 2.0 (evita ventas CCF/NC/ND rechazadas por Hacienda)
+    cli_venta = db.query(Cliente).filter(Cliente.id_cliente == payload.id_cliente, Cliente.estado == True).first()
+    if not cli_venta:
+        raise HTTPException(status_code=404, detail="El cliente seleccionado no existe o está inactivo.")
+
+    if payload.tipo_comprobante == "CCF":
+        doc_dig = "".join(ch for ch in (cli_venta.documento or "") if ch.isdigit())
+        nrc_dig = "".join(ch for ch in (cli_venta.nrc or "") if ch.isdigit())
+        if len(doc_dig) not in (9, 14) or not nrc_dig:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Para emitir Crédito Fiscal (CCF) el cliente '{cli_venta.nombre}' debe tener NIT (14 dígitos o DUI homologado de 9 dígitos) y NRC registrados."
+                ),
+            )
+
+    if payload.tipo_comprobante in ("NotaCredito", "NotaDebito"):
+        if payload.id_venta_referencia is not None:
+            v_ref = db.query(Venta).filter(Venta.id_venta == payload.id_venta_referencia).first()
+            if not v_ref:
+                raise HTTPException(status_code=404, detail="La venta de referencia seleccionada para NC/ND no existe.")
+        elif fel_esta_configurado():
+            raise HTTPException(
+                status_code=400,
+                detail="Hacienda DTE 2.0 exige seleccionar el documento original de referencia para emitir Nota de Crédito o Débito.",
+            )
+
     corte = (
         db.query(CorteCaja)
         .filter(CorteCaja.id_usuario == user.id_usuario, CorteCaja.estado == "Abierta")
@@ -453,6 +482,8 @@ def _procesar_venta_interna(
         monto_pagado=monto_pagado_guardado,
         cambio=cambio,
         estado=estado_venta,
+        id_venta_referencia=payload.id_venta_referencia,
+        bien_titulo_remision=payload.bien_titulo_remision if payload.tipo_comprobante == "Remision" else None,
     )
     db.add(venta)
     db.flush()
@@ -600,10 +631,13 @@ def crear_venta(
         else (Decimal("0.00") if venta.metodo_pago == "Credito" else Decimal(venta.total))
     )
     saldo_pendiente = round2(max(Decimal("0.00"), Decimal(venta.total) - monto_abonado))
+    meta_dte = obtener_metadatos_impresion_dte(db, venta)
     return {
         "id_venta": venta.id_venta,
         "uuid_operacion": venta.uuid_operacion,
         "num_comprobante": venta.num_comprobante,
+        "tipo_comprobante": venta.tipo_comprobante,
+        "metodo_pago": venta.metodo_pago,
         "subtotal": venta.subtotal,
         "impuesto": venta.impuesto,
         "descuento": venta.descuento,
@@ -622,6 +656,7 @@ def crear_venta(
         "dte_ticket_url": venta.dte_ticket_url,
         "dte_json_url": venta.dte_json_url,
         "fecha_hora": venta.fecha_hora,
+        **meta_dte,
     }
 
 
@@ -686,6 +721,7 @@ def obtener_detalle_venta(id_venta: int, db: Session = Depends(get_db), _: Usuar
     v = db.query(Venta).filter(Venta.id_venta == id_venta).first()
     if not v:
         raise HTTPException(status_code=404, detail="Venta no encontrada.")
+    meta_dte = obtener_metadatos_impresion_dte(db, v)
     return {
         "id_venta": v.id_venta,
         "num_comprobante": v.num_comprobante,
@@ -711,6 +747,7 @@ def obtener_detalle_venta(id_venta: int, db: Session = Depends(get_db), _: Usuar
         "dte_ticket_url": v.dte_ticket_url,
         "dte_json_url": v.dte_json_url,
         "fecha_hora": v.fecha_hora,
+        **meta_dte,
         "detalles": [
             {
                 "id_producto": d.id_producto,

@@ -790,7 +790,101 @@ def run_e2e():
             app_settings.FEL_API_KEY = prev_fel_key
         print("[OK] 27. Integración API FEL-SV DTE 2.0 (emit + catMunicipio 4d + public-link + correo + Invalidación v3)")
 
-        # 28. A-04: Rate limiting en /auth/login
+        # 28. DTE 2.0 completo: Ticket -> DTE 01 + QR/Emisor, CCF NIT 14d (corrige tipoDocumento 13->36), Remision 04, NC 05 con documentoRelacionado
+        r_tk = client.post(
+            "/api/v1/ventas",
+            json={
+                "tipo_comprobante": "Ticket",
+                "metodo_pago": "Efectivo",
+                "monto_pagado": "10.00",
+                "items": [{"id_producto": prod["id_producto"], "presentacion": "Detalle", "cantidad_vendida": "1"}],
+            },
+            headers=admin_headers,
+        )
+        assert r_tk.status_code == 201, r_tk.text
+        tk_data = r_tk.json()
+        assert tk_data["dte_tipo"] == "01", f"Ticket debe generar DTE-01: {tk_data}"
+        assert tk_data["dte_qr_url"] and "admin.factura.gob.sv/consultaPublica" in tk_data["dte_qr_url"]
+        assert tk_data["emisor"]["nit"] and tk_data["receptor"]["nombre"] == "Consumidor Final"
+
+        # Cliente con NIT de 14 dígitos enviado erróneamente como tipo_documento_mh="13" -> auto-normalizado a "36"
+        r_cli_nit = client.post(
+            "/api/v1/clientes",
+            json={
+                "nombre": "Constructora La Union S.A.",
+                "es_contribuyente": True,
+                "tipo_documento_mh": "13",
+                "documento": "12170410721021",
+                "nrc": "123456-7",
+                "cod_actividad": "41001",
+                "cod_departamento": "14",
+                "cod_municipio": "20",
+                "direccion": "Barrio El Centro, La Unión",
+            },
+            headers=admin_headers,
+        )
+        assert r_cli_nit.status_code == 201, r_cli_nit.text
+        cli_nit_id = r_cli_nit.json()["id_cliente"]
+
+        r_ccf = client.post(
+            "/api/v1/ventas",
+            json={
+                "tipo_comprobante": "CCF",
+                "id_cliente": cli_nit_id,
+                "metodo_pago": "Efectivo",
+                "monto_pagado": "20.00",
+                "items": [{"id_producto": prod["id_producto"], "presentacion": "Detalle", "cantidad_vendida": "2"}],
+            },
+            headers=admin_headers,
+        )
+        assert r_ccf.status_code == 201, r_ccf.text
+        ccf_id = r_ccf.json()["id_venta"]
+        ccf_preview = client.get(f"/api/v1/ventas/{ccf_id}/dte-preview", headers=admin_headers).json()
+        ccf_raw = json.loads(ccf_preview["felEmitPayload"]["rawDteJson"])
+        assert ccf_raw["receptor"]["tipoDocumento"] == "36"
+        assert ccf_raw["receptor"]["nit"] == "12170410721021"
+        assert ccf_raw["receptor"]["nrc"] == "1234567"
+
+        # Remisión (04) incluye bienTitulo
+        r_rem = client.post(
+            "/api/v1/ventas",
+            json={
+                "tipo_comprobante": "Remision",
+                "id_cliente": cli_nit_id,
+                "bien_titulo_remision": "04",
+                "metodo_pago": "Efectivo",
+                "items": [{"id_producto": prod["id_producto"], "presentacion": "Detalle", "cantidad_vendida": "1"}],
+            },
+            headers=admin_headers,
+        )
+        assert r_rem.status_code == 201, r_rem.text
+        rem_preview = client.get(f"/api/v1/ventas/{r_rem.json()['id_venta']}/dte-preview", headers=admin_headers).json()
+        rem_raw = json.loads(rem_preview["felEmitPayload"]["rawDteJson"])
+        assert rem_raw["identificacion"]["tipoDte"] == "04"
+        assert rem_raw["receptor"]["bienTitulo"] == "04"
+
+        # Nota de Crédito (05) vinculada al CCF incluye documentoRelacionado
+        r_nc = client.post(
+            "/api/v1/ventas",
+            json={
+                "tipo_comprobante": "NotaCredito",
+                "id_cliente": cli_nit_id,
+                "id_venta_referencia": ccf_id,
+                "metodo_pago": "Efectivo",
+                "items": [{"id_producto": prod["id_producto"], "presentacion": "Detalle", "cantidad_vendida": "1"}],
+            },
+            headers=admin_headers,
+        )
+        assert r_nc.status_code == 201, r_nc.text
+        nc_data = r_nc.json()
+        assert nc_data["doc_relacionado"] and nc_data["doc_relacionado"]["id_venta"] == ccf_id
+        nc_preview = client.get(f"/api/v1/ventas/{nc_data['id_venta']}/dte-preview", headers=admin_headers).json()
+        nc_raw = json.loads(nc_preview["felEmitPayload"]["rawDteJson"])
+        assert nc_raw["documentoRelacionado"][0]["tipoDocumento"] == "03"
+        assert nc_raw["cuerpoDocumento"][0]["numeroDocumento"] == nc_raw["documentoRelacionado"][0]["numeroDocumento"]
+        print("[OK] 28. Ticket->DTE01 + QR/Emisor, CCF NIT 14d->36, Remisión 04 bienTitulo, NC 05 documentoRelacionado")
+
+        # 29. A-04: Rate limiting en /auth/login
         rate_limiter.reset()
         got_429 = False
         for _ in range(15):
@@ -799,12 +893,12 @@ def run_e2e():
                 got_429 = True
                 break
         assert got_429, "Rate limiter no activó HTTP 429 en /auth/login"
-        print("[OK] 28. Rate limiting activo en /auth/login (HTTP 429 confirmado)")
+        print("[OK] 29. Rate limiting activo en /auth/login (HTTP 429 confirmado)")
 
     engine.dispose()
     if os.path.exists(TEST_DB):
         os.remove(TEST_DB)
-    print("\n=== TODAS LAS 28 PRUEBAS END-TO-END, FEL-SV DTE 2.0, WOMPI Y APPSEC PASARON AL 100% ===")
+    print("\n=== TODAS LAS 29 PRUEBAS END-TO-END, FEL-SV DTE 2.0, WOMPI Y APPSEC PASARON AL 100% ===")
 
 
 if __name__ == "__main__":

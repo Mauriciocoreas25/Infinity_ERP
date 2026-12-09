@@ -197,6 +197,8 @@ class CrearVentaRequest(StrictInModel):
     id_cliente: int = Field(default=1, ge=1)
     descuento_global: Decimal = Field(default=Decimal("0.00"), ge=0, le=Decimal("1000000.00"))
     monto_pagado: Decimal = Field(default=Decimal("0.00"), ge=0, le=Decimal("1000000.00"))
+    id_venta_referencia: int | None = Field(default=None, ge=1)
+    bien_titulo_remision: Literal["01", "02", "03", "04", "05"] | None = None
     items: list[DetalleVentaIn] = Field(..., min_length=1, max_length=200)
 
 

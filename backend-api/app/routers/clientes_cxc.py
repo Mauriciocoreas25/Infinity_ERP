@@ -91,16 +91,22 @@ def crear_cliente(
     if correo_clean and db.query(Cliente).filter(Cliente.correo == correo_clean).first():
         raise HTTPException(status_code=409, detail="Ya existe un cliente registrado con ese correo electrónico.")
 
+    doc_digits = "".join(ch for ch in (payload.documento or "") if ch.isdigit())
     tipo_doc_mh = payload.tipo_documento_mh
-    if not tipo_doc_mh and payload.documento:
-        tipo_doc_mh = "36" if payload.tipo_documento == "NIT" else ("13" if payload.tipo_documento == "DUI" else None)
+    tipo_doc_leg = payload.tipo_documento
+    if len(doc_digits) == 14:
+        # Un documento de 14 dígitos en El Salvador siempre corresponde a NIT (CAT-022 = 36)
+        tipo_doc_mh = "36"
+        tipo_doc_leg = "NIT"
+    elif not tipo_doc_mh and doc_digits:
+        tipo_doc_mh = "36" if (payload.tipo_documento == "NIT" or payload.es_contribuyente) else "13"
 
     desc_act = get_desc_actividad(payload.cod_actividad, payload.desc_actividad)
     permite = payload.permite_credito and is_admin(user)
     cli = Cliente(
         nombre=payload.nombre.strip(),
         nombre_comercial=payload.nombre_comercial.strip() if payload.nombre_comercial else None,
-        tipo_documento=payload.tipo_documento,
+        tipo_documento=tipo_doc_leg,
         tipo_documento_mh=tipo_doc_mh,
         documento=payload.documento.strip() if payload.documento else None,
         nrc=payload.nrc.strip() if payload.nrc else None,

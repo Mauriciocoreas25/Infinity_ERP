@@ -87,6 +87,40 @@ def ensure_schema_upgrades() -> None:
         ("ventas", "dte_ticket_url", "VARCHAR(500) NULL", "VARCHAR(500) NULL"),
         ("ventas", "dte_fecha_procesamiento", "TIMESTAMP NULL", "DATETIME NULL"),
         ("ventas", "dte_respuesta_json", "JSON NULL", "JSON NULL"),
+        ("ventas", "id_venta_referencia", "INTEGER NULL", "INTEGER NULL"),
+        ("ventas", "bien_titulo_remision", "VARCHAR(4) NULL", "VARCHAR(4) NULL"),
+    ]
+
+    pg_sequences: list[tuple[str, str]] = [
+        ("roles", "id_rol"),
+        ("usuarios", "id_usuario"),
+        ("categorias", "id_categoria"),
+        ("marcas", "id_marca"),
+        ("unidades_medida", "id_unidad"),
+        ("productos", "id_producto"),
+        ("clientes", "id_cliente"),
+        ("proveedores", "id_proveedor"),
+        ("cortes_caja", "id_corte"),
+        ("movimientos_caja", "id_movimiento"),
+        ("ventas", "id_venta"),
+        ("detalle_ventas", "id_detalle"),
+        ("compras", "id_compra"),
+        ("detalle_compras", "id_detalle_compra"),
+        ("cotizaciones", "id_cotizacion"),
+        ("detalle_cotizaciones", "id_detalle_cot"),
+        ("pedidos_web", "id_pedido_web"),
+        ("detalle_pedidos_web", "id_detalle_web"),
+        ("cuentas_por_cobrar", "id_cxc"),
+        ("abonos_cxc", "id_abono_cxc"),
+        ("cuentas_por_pagar", "id_cxp"),
+        ("pagos_proveedores", "id_pago_prov"),
+        ("cambios_precios", "id_cambio_precio"),
+        ("kardex_inventario", "id_kardex"),
+        ("mermas_inventario", "id_merma"),
+        ("sesiones_conteo_fisico", "id_sesion_conteo"),
+        ("detalle_conteo_fisico", "id_detalle_conteo"),
+        ("enlaces_pago_wompi", "id_enlace"),
+        ("bitacora_auditoria", "id_auditoria"),
     ]
 
     with engine.begin() as conn:
@@ -100,6 +134,21 @@ def ensure_schema_upgrades() -> None:
                 conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN IF NOT EXISTS {col_name} {pg_def}"))
             else:
                 conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {sqlite_def}"))
+
+        # Sincroniza secuencias SERIAL en PostgreSQL tras seeds con IDs explícitos (evita UniqueViolation en PK)
+        if dialect == "postgresql":
+            for table_name, pk_col in pg_sequences:
+                if table_name not in tables:
+                    continue
+                conn.execute(
+                    text(
+                        f"SELECT setval("
+                        f"pg_get_serial_sequence('{table_name}', '{pk_col}'), "
+                        f"COALESCE((SELECT MAX({pk_col}) FROM {table_name}), 1), "
+                        f"(SELECT COUNT(*) > 0 FROM {table_name})"
+                        f") WHERE pg_get_serial_sequence('{table_name}', '{pk_col}') IS NOT NULL"
+                    )
+                )
 
 
 def lock_query(query: Query, db: Session) -> Query:

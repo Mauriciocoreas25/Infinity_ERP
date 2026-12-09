@@ -25,7 +25,7 @@
                 <input class="input mono" @bind="_nuevo.Telefono" placeholder="Teléfono" />
             </div>
             <label style="font-size:13px; font-weight:600;">
-                <input type="checkbox" @bind="_nuevo.EsContribuyente" /> Contribuyente IVA (Crédito Fiscal CCF 03)
+                <input type="checkbox" checked="@_nuevo.EsContribuyente" @onchange="OnContribuyenteChanged" /> Contribuyente IVA (Crédito Fiscal CCF 03)
             </label>
             <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px;">
                 <select class="input" @bind="_nuevo.TipoDocumentoMh">
@@ -161,6 +161,16 @@
     {
         _nuevo.CodDepartamento = e.Value?.ToString() ?? "14";
         _nuevo.CodMunicipio = MunicipiosActuales.FirstOrDefault()?.Codigo ?? "";
+    }
+
+    private void OnContribuyenteChanged(ChangeEventArgs e)
+    {
+        _nuevo.EsContribuyente = e.Value is bool b && b;
+        if (_nuevo.EsContribuyente && _nuevo.TipoDocumentoMh == "13")
+        {
+            _nuevo.TipoDocumentoMh = "36";
+            _nuevo.TipoDocumento = "NIT";
+        }
     }
 
     private async Task CargarAsync()

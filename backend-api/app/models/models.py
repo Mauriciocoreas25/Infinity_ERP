@@ -387,6 +387,8 @@ class Venta(Base):
     dte_ticket_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     dte_fecha_procesamiento: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     dte_respuesta_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    id_venta_referencia: Mapped[int | None] = mapped_column(ForeignKey("ventas.id_venta"), nullable=True)
+    bien_titulo_remision: Mapped[str | None] = mapped_column(String(4), nullable=True)
     fecha_hora: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, server_default=func.now(), nullable=False)
 
     detalles: Mapped[list["DetalleVenta"]] = relationship("DetalleVenta", back_populates="venta")

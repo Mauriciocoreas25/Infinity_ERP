@@ -47,14 +47,71 @@
     <div class="pos-body-grid">
         <!-- Panel Central Limpio -->
         <section class="card" style="display:flex; flex-direction:column; padding:0; overflow:hidden;">
-            <div style="padding:10px 14px; background:var(--header-bg); border-bottom:1px solid var(--border-color); display:flex; justify-content:space-between; align-items:center;">
-                <div>
-                    <strong style="color:var(--text-main); font-size:15px;">@_tipoDocActivo.TituloImpresion</strong>
-                    <span style="margin-left:10px; font-size:12px; color:var(--text-muted);">
-                        Escanea o digita en <b>UPC + Enter</b> · Presiona <b>[Espacio]</b> para abrir el buscador
+            <div style="padding:8px 12px; background:var(--header-bg); border-bottom:1px solid var(--border-color); display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px;">
+                <div style="display:flex; align-items:center; gap:6px; flex:1; min-width:320px; flex-wrap:wrap;">
+                    <span style="font-size:12px; font-weight:800; color:var(--text-main); white-space:nowrap;">
+                        <i class="bi bi-person-badge"></i> Cliente:
                     </span>
+                    <input class="input"
+                           style="width:155px; padding:4px 8px; font-size:12px;"
+                           placeholder="Filtrar nombre / NIT..."
+                           @bind="_filtroClientePos"
+                           @bind:event="oninput" />
+                    <select class="input"
+                            style="flex:1; min-width:200px; max-width:340px; padding:4px 8px; font-size:12px; font-weight:700;"
+                            @bind="_idClienteSeleccionado">
+                        @foreach (var cl in ClientesFiltradosPos)
+                        {
+                            <option value="@cl.IdCliente">
+                                @cl.Nombre@(string.IsNullOrWhiteSpace(cl.Documento) ? "" : $" · {cl.Documento}")@(cl.EsContribuyente ? " [CCF]" : "")
+                            </option>
+                        }
+                    </select>
+                    @if (_idClienteSeleccionado != 1)
+                    {
+                        <button class="btn" style="padding:4px 7px; font-size:11px;" title="Volver a Consumidor Final" @onclick="SeleccionarConsumidorFinal">CF</button>
+                    }
+                    <button class="btn" style="padding:4px 7px; font-size:11px;" title="Refrescar lista de clientes" @onclick="RefrescarClientesAsync">
+                        <i class="bi bi-arrow-clockwise"></i>
+                    </button>
+
+                    @if (_tipoDocActivo.Codigo == "CCF")
+                    {
+                        var cliSel = ClienteSeleccionadoActual;
+                        if (ClienteAptoParaCcf(cliSel))
+                        {
+                            <span class="badge badge-ok" style="font-size:11px;">CCF OK · NRC @cliSel!.Nrc</span>
+                        }
+                        else
+                        {
+                            <span class="badge badge-danger" style="font-size:11px;">CCF requiere cliente con NIT y NRC</span>
+                        }
+                    }
+                    else if (_tipoDocActivo.Codigo == "Remision")
+                    {
+                        <select class="input" style="width:150px; padding:4px 6px; font-size:11px;" @bind="_bienTituloRemision" title="Título de traslado (DTE-04)">
+                            <option value="04">04 - Traslado</option>
+                            <option value="02">02 - Propiedad</option>
+                            <option value="01">01 - Depósito</option>
+                            <option value="03">03 - Consignación</option>
+                            <option value="05">05 - Otros</option>
+                        </select>
+                    }
+                    else if (_tipoDocActivo.Codigo is "NotaCredito" or "NotaDebito")
+                    {
+                        <select class="input" style="min-width:210px; max-width:280px; padding:4px 6px; font-size:11px; font-weight:700;"
+                                value="@(_idVentaReferencia?.ToString() ?? "")"
+                                @onchange="OnVentaReferenciaChanged"
+                                title="Documento DTE original relacionado (requerido por MH)">
+                            <option value="">-- Seleccionar DTE original * --</option>
+                            @foreach (var vr in _ventasReferencia)
+                            {
+                                <option value="@vr.IdVenta">@vr.NumComprobante · @vr.Cliente ($@vr.Total.ToString("0.00"))</option>
+                            }
+                        </select>
+                    }
                 </div>
-                <span class="mono" style="font-size:12px; color:var(--text-muted);">Cajero: @Api.CurrentUser?.NombreCompleto</span>
+                <span class="mono" style="font-size:11px; color:var(--text-muted); white-space:nowrap;">Cajero: @Api.CurrentUser?.NombreCompleto</span>
             </div>
 
             <!-- Tabla con Columna UPC desbloqueada -->
@@ -350,14 +407,34 @@
                 }
                 else
                 {
-                    @if (_tipoDocActivo.Codigo == "Anticipo" || _tipoDocActivo.Codigo == "CCF")
+                    <div>
+                        <label style="font-size:12px; font-weight:700;">
+                            Cliente (@(_tipoDocActivo.Codigo == "Anticipo" ? "Saldo pendiente irá a CxC" : _tipoDocActivo.Codigo == "CCF" ? "Fiscal — Requiere NIT y NRC" : "Receptor DTE"))
+                        </label>
+                        <select class="input" @bind="_idClienteSeleccionado">
+                            @foreach (var cl in _clientes)
+                            {
+                                <option value="@cl.IdCliente">
+                                    @cl.Nombre @(string.IsNullOrWhiteSpace(cl.Documento) ? "" : $"({cl.Documento})") @(cl.EsContribuyente ? "[CCF]" : "")
+                                </option>
+                            }
+                        </select>
+                        @if (_tipoDocActivo.Codigo == "CCF" && !ClienteAptoParaCcf(ClienteSeleccionadoActual))
+                        {
+                            <div class="badge badge-danger" style="width:100%; margin-top:6px; padding:6px 8px;">
+                                El cliente seleccionado no tiene NIT (14 o 9 dígitos) y NRC completos para Crédito Fiscal (CCF).
+                            </div>
+                        }
+                    </div>
+                    @if (_tipoDocActivo.Codigo is "NotaCredito" or "NotaDebito")
                     {
                         <div>
-                            <label style="font-size:12px; font-weight:700;">Cliente (@(_tipoDocActivo.Codigo == "Anticipo" ? "Se registrará el saldo en CxC" : "Fiscal"))</label>
-                            <select class="input" @bind="_idClienteSeleccionado">
-                                @foreach (var cl in _clientes)
+                            <label style="font-size:12px; font-weight:700;">Documento DTE Original Relacionado (Obligatorio MH) *</label>
+                            <select class="input" value="@(_idVentaReferencia?.ToString() ?? "")" @onchange="OnVentaReferenciaChanged">
+                                <option value="">-- Seleccionar venta original --</option>
+                                @foreach (var vr in _ventasReferencia)
                                 {
-                                    <option value="@cl.IdCliente">@cl.Nombre @(string.IsNullOrWhiteSpace(cl.Documento) ? "" : $"({cl.Documento})")</option>
+                                    <option value="@vr.IdVenta">@vr.NumComprobante · @vr.Cliente · $@vr.Total.ToString("0.00")</option>
                                 }
                             </select>
                         </div>
@@ -479,55 +556,197 @@
      ========================================================================= -->
 @if (_mostrarPreview && _ventaPreview is not null)
 {
-    <div class="modal-backdrop">
-        <div class="modal-card" style="width:420px;">
-            <h3 style="margin:0 0 8px; color:var(--text-main);">Previsualización del Documento</h3>
+    var emisorPv = _ventaPreview.Emisor ?? new EmisorDteDto();
+    var receptorPv = _ventaPreview.Receptor ?? new ReceptorDteDto();
+    bool esFiscalPv = !string.IsNullOrWhiteSpace(_ventaPreview.DteTipo);
+    bool esCcfPv = _ventaPreview.DteTipo is "03" or "05" or "06";
+    var qrPreviewDataUri = ThermalPrintService.GenerarQrDataUri(ThermalPrintService.ConstruirUrlConsultaMh(_ventaPreview));
 
-            <div class="ticket-preview-paper">
-                <div style="text-align:center; font-weight:800; font-size:14px;">FERRETERÍA LA CARMENZA</div>
-                <div style="text-align:center; font-size:11px;">Ruta Militar, Ent. Col. La Carmenza</div>
-                <div style="text-align:center; font-weight:800; margin:4px 0;">@_tituloDocPreview</div>
-                <div style="text-align:center; margin-bottom:6px;">Comp: <b>@_ventaPreview.NumComprobante</b></div>
-                @if (_ventaPreview.EsOffline)
+    <div class="modal-backdrop">
+        <div class="modal-card" style="width:450px; max-height:92vh; display:flex; flex-direction:column;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                <h3 style="margin:0; color:var(--text-main);">Representación Gráfica DTE (80mm)</h3>
+                @if (esFiscalPv)
                 {
-                    <div style="text-align:center; font-weight:800; color:#B91C1C;">** CONTINGENCIA OFFLINE **</div>
+                    var okDte = _ventaPreview.DteEstado == "PROCESADO";
+                    <span class="badge @(okDte ? "badge-ok" : "badge-warn")">@(_ventaPreview.DteEstado ?? "PENDIENTE")</span>
                 }
-                <div>Fecha: @DateTime.Now.ToString("dd/MM/yyyy HH:mm")</div>
-                <div>Cajero: @Api.CurrentUser?.NombreCompleto</div>
-                <hr style="border:none; border-top:1px dashed #78716C; margin:6px 0;" />
-                @foreach (var item in _lineasPreview)
+            </div>
+
+            @if (!string.IsNullOrWhiteSpace(_ventaPreview.DteError))
+            {
+                <div class="badge badge-danger" style="width:100%; padding:8px; margin-bottom:8px; white-space:normal; line-height:1.3;">
+                    <strong>Rechazo / Error FEL-SV:</strong> @_ventaPreview.DteError
+                </div>
+            }
+
+            <div class="ticket-preview-paper" style="overflow-y:auto; max-height:58vh; font-size:11px; line-height:1.35;">
+                @if (esFiscalPv)
                 {
-                    <div style="font-weight:700;">@item.Producto.Nombre</div>
-                    <div style="display:flex; justify-content:space-between; margin-bottom:4px;">
-                        <span>@item.Cantidad.ToString("0.###") @item.Presentacion × $@item.PrecioUnitario.ToString("0.00")</span>
-                        <span>$@item.Subtotal.ToString("0.00")</span>
+                    <div style="text-align:center; font-weight:800; font-size:12px;">DOCUMENTO TRIBUTARIO ELECTRÓNICO</div>
+                    <div style="text-align:center; font-weight:800; font-size:11px; margin-bottom:4px;">
+                        @ThermalPrintService.ObtenerNombreOficialDte(_ventaPreview.DteTipo, _tituloDocPreview)
                     </div>
-                }
-                <hr style="border:none; border-top:1px dashed #78716C; margin:6px 0;" />
-                <div style="display:flex; justify-content:space-between;"><span>SUBTOTAL NETO:</span><span>$@_ventaPreview.Subtotal.ToString("0.00")</span></div>
-                <div style="display:flex; justify-content:space-between;"><span>IVA (13%):</span><span>$@_ventaPreview.Impuesto.ToString("0.00")</span></div>
-                <div style="display:flex; justify-content:space-between; font-size:15px; font-weight:800; margin-top:4px;"><span>TOTAL:</span><span>$@_ventaPreview.Total.ToString("0.00")</span></div>
-                @if (_ventaPreview.SaldoPendiente > 0)
-                {
-                    <div style="display:flex; justify-content:space-between; font-weight:700;"><span>ANTICIPO RECIBIDO:</span><span>$@_ventaPreview.MontoAbonado.ToString("0.00")</span></div>
-                    <div style="display:flex; justify-content:space-between; font-weight:800; color:#B45309;"><span>SALDO PENDIENTE (CxC):</span><span>$@_ventaPreview.SaldoPendiente.ToString("0.00")</span></div>
                 }
                 else
                 {
-                    <div style="display:flex; justify-content:space-between;"><span>RECIBIDO:</span><span>$@_ventaPreview.MontoPagado.ToString("0.00")</span></div>
-                    <div style="display:flex; justify-content:space-between; font-weight:800;"><span>CAMBIO:</span><span>$@_ventaPreview.Cambio.ToString("0.00")</span></div>
+                    <div style="text-align:center; font-weight:800; font-size:12px;">@_tituloDocPreview</div>
+                    <div style="text-align:center; font-size:10px; margin-bottom:4px;">DOCUMENTO INTERNO — NO VÁLIDO COMO DTE</div>
                 }
-                <div style="text-align:center; margin-top:8px;">¡Gracias por su compra!</div>
+
+                @if (esFiscalPv && _ventaPreview.DteAmbiente == "00")
+                {
+                    <div style="text-align:center; font-weight:800; border:1px solid #111; padding:2px; margin:3px 0; font-size:10px;">
+                        AMBIENTE DE PRUEBAS MH (00)
+                    </div>
+                }
+                @if (_ventaPreview.EsOffline || _ventaPreview.DteEstado == "CONTINGENCIA")
+                {
+                    <div style="text-align:center; font-weight:800; color:#B91C1C;">** TRANSMISIÓN EN CONTINGENCIA **</div>
+                }
+
+                <hr style="border:none; border-top:1px solid #444; margin:5px 0;" />
+                <div style="text-align:center; font-weight:800; font-size:13px;">@emisorPv.NombreComercial.ToUpperInvariant()</div>
+                @if (!string.IsNullOrWhiteSpace(emisorPv.RazonSocial) && !string.Equals(emisorPv.RazonSocial, emisorPv.NombreComercial, StringComparison.OrdinalIgnoreCase))
+                {
+                    <div style="text-align:center; font-size:10px;">@emisorPv.RazonSocial</div>
+                }
+                <div style="text-align:center; font-weight:700; font-size:10px;">NIT: @emisorPv.Nit · NRC: @emisorPv.Nrc</div>
+                @if (!string.IsNullOrWhiteSpace(emisorPv.DescActividad))
+                {
+                    <div style="text-align:center; font-size:10px;">@emisorPv.DescActividad</div>
+                }
+                @if (!string.IsNullOrWhiteSpace(emisorPv.Direccion))
+                {
+                    <div style="text-align:center; font-size:10px;">@emisorPv.Direccion</div>
+                }
+
+                <hr style="border:none; border-top:1px dashed #78716C; margin:5px 0;" />
+                @if (esFiscalPv)
+                {
+                    <div style="font-weight:800; font-size:10px;">IDENTIFICACIÓN DTE</div>
+                    @if (!string.IsNullOrWhiteSpace(_ventaPreview.DteCodigoGeneracion))
+                    {
+                        <div class="mono" style="font-size:10px; word-break:break-all;"><b>Cód. Gen.:</b> @_ventaPreview.DteCodigoGeneracion</div>
+                    }
+                    @if (!string.IsNullOrWhiteSpace(_ventaPreview.DteNumeroControl))
+                    {
+                        <div class="mono" style="font-size:10px; word-break:break-all;"><b>N° Control:</b> @_ventaPreview.DteNumeroControl</div>
+                    }
+                    <div class="mono" style="font-size:10px; word-break:break-all;">
+                        <b>Sello MH:</b> @(!string.IsNullOrWhiteSpace(_ventaPreview.DteSelloRecibido) ? _ventaPreview.DteSelloRecibido : (_ventaPreview.DteEstado ?? "PENDIENTE"))
+                    </div>
+                }
+                <div style="display:flex; justify-content:space-between; font-size:10px;">
+                    <span>Comp: <b>@_ventaPreview.NumComprobante</b></span>
+                    <span>@((_ventaPreview.FechaHora ?? DateTime.Now).ToString("dd/MM/yyyy HH:mm"))</span>
+                </div>
+                <div style="font-size:10px;">Cajero: @Api.CurrentUser?.NombreCompleto</div>
+
+                <hr style="border:none; border-top:1px dashed #78716C; margin:5px 0;" />
+                <div style="font-weight:800; font-size:10px;">RECEPTOR / CLIENTE</div>
+                <div><b>@receptorPv.Nombre</b></div>
+                @if (!string.IsNullOrWhiteSpace(receptorPv.Documento))
+                {
+                    <div class="mono" style="font-size:10px;">
+                        Doc: @receptorPv.Documento @(string.IsNullOrWhiteSpace(receptorPv.Nrc) ? "" : $"· NRC: {receptorPv.Nrc}")
+                    </div>
+                }
+                @if (!string.IsNullOrWhiteSpace(receptorPv.Direccion))
+                {
+                    <div style="font-size:10px;">Dir: @receptorPv.Direccion</div>
+                }
+
+                @if (_ventaPreview.DocRelacionado is not null)
+                {
+                    <hr style="border:none; border-top:1px dashed #78716C; margin:5px 0;" />
+                    <div style="font-weight:800; font-size:10px;">DOCUMENTO RELACIONADO</div>
+                    <div class="mono" style="font-size:10px; word-break:break-all;">
+                        DTE-@(_ventaPreview.DocRelacionado.DteTipo ?? "03") · @_ventaPreview.DocRelacionado.NumComprobante · @_ventaPreview.DocRelacionado.DteCodigoGeneracion
+                    </div>
+                }
+
+                <hr style="border:none; border-top:1px solid #444; margin:5px 0;" />
+                <div style="display:flex; justify-content:space-between; font-weight:800; font-size:10px;">
+                    <span>CANT · DESCRIPCIÓN</span><span>GRAVADA</span>
+                </div>
+                <hr style="border:none; border-top:1px dashed #78716C; margin:4px 0;" />
+                @foreach (var item in _lineasPreview)
+                {
+                    <div style="font-weight:700;">@item.Producto.Nombre</div>
+                    <div style="display:flex; justify-content:space-between; margin-bottom:4px; font-size:10px;">
+                        <span>@item.Cantidad.ToString("0.###") @item.Presentacion × $@item.PrecioUnitario.ToString("0.00")</span>
+                        <span class="mono" style="font-weight:700;">$@item.Subtotal.ToString("0.00")</span>
+                    </div>
+                }
+
+                <hr style="border:none; border-top:1px solid #444; margin:5px 0;" />
+                @if (esCcfPv)
+                {
+                    <div style="display:flex; justify-content:space-between;"><span>Sumas Gravadas (Neto):</span><span class="mono">$@_ventaPreview.Subtotal.ToString("0.00")</span></div>
+                    <div style="display:flex; justify-content:space-between;"><span>IVA (13%):</span><span class="mono">$@_ventaPreview.Impuesto.ToString("0.00")</span></div>
+                }
+                else
+                {
+                    <div style="display:flex; justify-content:space-between;"><span>Ventas Gravadas (IVA inc.):</span><span class="mono">$@_ventaPreview.Total.ToString("0.00")</span></div>
+                    <div style="display:flex; justify-content:space-between; font-size:10px; color:#555;"><span>IVA 13% incluido:</span><span class="mono">$@_ventaPreview.Impuesto.ToString("0.00")</span></div>
+                }
+                @if (_ventaPreview.Descuento > 0)
+                {
+                    <div style="display:flex; justify-content:space-between;"><span>Descuento Global:</span><span class="mono">-$@_ventaPreview.Descuento.ToString("0.00")</span></div>
+                }
+                <div style="display:flex; justify-content:space-between; font-size:14px; font-weight:800; margin-top:4px;">
+                    <span>TOTAL A PAGAR:</span><span class="mono">$@_ventaPreview.Total.ToString("0.00")</span>
+                </div>
+                <div style="font-size:10px; margin-top:3px;"><b>SON:</b> @ThermalPrintService.MontoEnLetrasEs(_ventaPreview.Total)</div>
+
+                <hr style="border:none; border-top:1px dashed #78716C; margin:5px 0;" />
+                @if (_ventaPreview.SaldoPendiente > 0)
+                {
+                    <div style="display:flex; justify-content:space-between; font-weight:700;"><span>ANTICIPO RECIBIDO:</span><span class="mono">$@_ventaPreview.MontoAbonado.ToString("0.00")</span></div>
+                    <div style="display:flex; justify-content:space-between; font-weight:800; color:#B45309;"><span>SALDO PENDIENTE (CxC):</span><span class="mono">$@_ventaPreview.SaldoPendiente.ToString("0.00")</span></div>
+                }
+                else
+                {
+                    <div style="display:flex; justify-content:space-between;"><span>Pago (@_ventaPreview.MetodoPago) · Recibido:</span><span class="mono">$@_ventaPreview.MontoPagado.ToString("0.00")</span></div>
+                    <div style="display:flex; justify-content:space-between; font-weight:800;"><span>CAMBIO:</span><span class="mono">$@_ventaPreview.Cambio.ToString("0.00")</span></div>
+                }
+
+                @if (!string.IsNullOrWhiteSpace(qrPreviewDataUri))
+                {
+                    <div style="text-align:center; margin-top:8px;">
+                        <img src="@qrPreviewDataUri" alt="QR Consulta MH" style="width:116px; height:116px; image-rendering:pixelated; border:1px solid #ddd;" />
+                        <div style="font-size:9px; color:#555; margin-top:2px;">Verifique este DTE en factura.gob.sv</div>
+                    </div>
+                }
+                <div style="text-align:center; margin-top:6px; font-weight:700;">¡Gracias por su compra!</div>
             </div>
 
-            <div style="display:flex; flex-direction:column; gap:8px; margin-top:12px;">
+            <div style="display:flex; flex-direction:column; gap:6px; margin-top:10px;">
                 <button id="btn-confirmar-gaveta-imprimir"
                         class="btn btn-primary"
-                        style="padding:12px; font-size:14px;"
+                        style="padding:11px; font-size:13px;"
                         @onclick="AbrirGavetaEImprimirAsync"
                         @onkeydown="OnPreviewKeyDown">
-                    [ENTER] Abrir Gaveta e Imprimir Documento
+                    [ENTER] Abrir Gaveta e Imprimir Ticket DTE (80mm)
                 </button>
+                @if (!string.IsNullOrWhiteSpace(_ventaPreview.DteTicketUrl) || !string.IsNullOrWhiteSpace(_ventaPreview.DtePdfUrl))
+                {
+                    <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px;">
+                        @if (!string.IsNullOrWhiteSpace(_ventaPreview.DteTicketUrl))
+                        {
+                            <button class="btn" style="font-size:12px;" @onclick="() => AbrirUrlExternaSegura(_ventaPreview.DteTicketUrl)">
+                                <i class="bi bi-receipt"></i> Ticket PDF 80mm
+                            </button>
+                        }
+                        @if (!string.IsNullOrWhiteSpace(_ventaPreview.DtePdfUrl))
+                        {
+                            <button class="btn" style="font-size:12px;" @onclick="() => AbrirUrlExternaSegura(_ventaPreview.DtePdfUrl)">
+                                <i class="bi bi-file-earmark-pdf"></i> Factura PDF A4
+                            </button>
+                        }
+                    </div>
+                }
                 <button class="btn" @onclick="CerrarPreviewSinImprimir">Solo Cerrar [Esc]</button>
             </div>
         </div>
@@ -708,9 +927,100 @@
     private string _metodoPago = "Efectivo";
     private string _clienteLibre = "Consumidor Final";
     private int _idClienteSeleccionado = 1;
+    private string _filtroClientePos = "";
     private List<ClienteDto> _clientes = new();
+    private List<VentaHistorialDto> _ventasReferencia = new();
+    private int? _idVentaReferencia;
+    private string _bienTituloRemision = "04";
     private decimal _montoRecibido;
     private bool _procesando;
+
+    private ClienteDto? ClienteSeleccionadoActual => _clientes.FirstOrDefault(c => c.IdCliente == _idClienteSeleccionado);
+
+    private IEnumerable<ClienteDto> ClientesFiltradosPos
+    {
+        get
+        {
+            if (string.IsNullOrWhiteSpace(_filtroClientePos))
+                return _clientes;
+            var term = _filtroClientePos.Trim();
+            var filtered = _clientes.Where(c =>
+                c.Nombre.Contains(term, StringComparison.OrdinalIgnoreCase)
+                || (!string.IsNullOrWhiteSpace(c.Documento) && c.Documento.Contains(term, StringComparison.OrdinalIgnoreCase))
+                || (!string.IsNullOrWhiteSpace(c.Nrc) && c.Nrc.Contains(term, StringComparison.OrdinalIgnoreCase))
+            ).ToList();
+            if (ClienteSeleccionadoActual is not null && !filtered.Any(x => x.IdCliente == _idClienteSeleccionado))
+                filtered.Insert(0, ClienteSeleccionadoActual);
+            return filtered;
+        }
+    }
+
+    private static bool ClienteAptoParaCcf(ClienteDto? cli)
+    {
+        if (cli is null) return false;
+        var docDigits = new string((cli.Documento ?? "").Where(char.IsDigit).ToArray());
+        var nrcDigits = new string((cli.Nrc ?? "").Where(char.IsDigit).ToArray());
+        return (docDigits.Length == 14 || docDigits.Length == 9) && nrcDigits.Length >= 1;
+    }
+
+    private void SeleccionarConsumidorFinal()
+    {
+        _idClienteSeleccionado = 1;
+        _filtroClientePos = "";
+        FocusUpc();
+    }
+
+    private async Task RefrescarClientesAsync()
+    {
+        _clientes = await Api.ObtenerClientesAsync();
+        if (_clientes.Count > 0 && !_clientes.Any(c => c.IdCliente == _idClienteSeleccionado))
+            _idClienteSeleccionado = _clientes[0].IdCliente;
+    }
+
+    private async Task CargarVentasReferenciaAsync()
+    {
+        var recientes = await Api.ObtenerHistorialVentasAsync(estado: "Completada");
+        _ventasReferencia = recientes
+            .Where(v => v.TipoComprobante is "CCF" or "Factura" or "Ticket" && !string.IsNullOrWhiteSpace(v.DteTipo))
+            .Take(50)
+            .ToList();
+    }
+
+    private void OnVentaReferenciaChanged(ChangeEventArgs e)
+    {
+        if (int.TryParse(e.Value?.ToString(), out var idRef) && idRef > 0)
+        {
+            _idVentaReferencia = idRef;
+            var vMatch = _ventasReferencia.FirstOrDefault(v => v.IdVenta == idRef);
+            if (vMatch is not null)
+            {
+                var cliMatch = _clientes.FirstOrDefault(c => string.Equals(c.Nombre, vMatch.Cliente, StringComparison.OrdinalIgnoreCase));
+                if (cliMatch is not null)
+                    _idClienteSeleccionado = cliMatch.IdCliente;
+            }
+        }
+        else
+        {
+            _idVentaReferencia = null;
+        }
+    }
+
+    private void AbrirUrlExternaSegura(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return;
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
+            (uri.Scheme != Uri.UriSchemeHttps && !uri.IsLoopback))
+            return;
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
+        }
+        catch
+        {
+            _alertaOk = false;
+            _alerta = "No se pudo abrir el documento PDF en el navegador.";
+        }
+    }
 
     private bool _mostrarPreview;
     private VentaCreadaDto? _ventaPreview;
@@ -771,6 +1081,14 @@
     {
         _tipoDocActivo = doc;
         _alerta = "";
+        if (doc.Codigo is "NotaCredito" or "NotaDebito" && _ventasReferencia.Count == 0)
+        {
+            _ = InvokeAsync(async () =>
+            {
+                await CargarVentasReferenciaAsync();
+                StateHasChanged();
+            });
+        }
         FocusUpc();
     }
 
@@ -1114,6 +1432,14 @@
         }
         else
         {
+            if (_tipoDocActivo.Codigo == "CCF" && !ClienteAptoParaCcf(ClienteSeleccionadoActual))
+            {
+                _procesando = false;
+                _alertaOk = false;
+                _alerta = "Para Crédito Fiscal (CCF) selecciona un cliente con NIT (14 o 9 dígitos) y NRC registrados.";
+                return;
+            }
+
             var req = new CrearVentaRequestDto
             {
                 TipoComprobante = _tipoDocActivo.Codigo,
@@ -1121,6 +1447,8 @@
                 IdCliente = _idClienteSeleccionado > 0 ? _idClienteSeleccionado : 1,
                 DescuentoGlobal = _descuentoGlobal,
                 MontoPagado = _montoRecibido,
+                IdVentaReferencia = _tipoDocActivo.Codigo is "NotaCredito" or "NotaDebito" ? _idVentaReferencia : null,
+                BienTituloRemision = _tipoDocActivo.Codigo == "Remision" ? _bienTituloRemision : null,
                 Items = snapshotLineas.Select(c => new DetalleVentaRequestDto
                 {
                     IdProducto = c.Producto.IdProducto,
@@ -1191,6 +1519,9 @@
         _mostrarPreview = false;
         _carrito.Clear();
         _descuentoGlobal = 0;
+        _idVentaReferencia = null;
+        if (_tipoDocActivo.Codigo is "Ticket" or "Factura")
+            _idClienteSeleccionado = 1;
         _cajaActiva = await Api.ObtenerCajaActivaAsync();
         FocusUpc();
     }
@@ -1200,6 +1531,9 @@
         _mostrarPreview = false;
         _carrito.Clear();
         _descuentoGlobal = 0;
+        _idVentaReferencia = null;
+        if (_tipoDocActivo.Codigo is "Ticket" or "Factura")
+            _idClienteSeleccionado = 1;
         FocusUpc();
     }
 
@@ -1231,10 +1565,9 @@
 
     private void ActivarDevolucion()
     {
-        _tipoDocActivo = _tiposDocumento.First(d => d.Codigo == "NotaCredito");
+        SeleccionarDocumento(_tiposDocumento.First(d => d.Codigo == "NotaCredito"));
         _alertaOk = true;
-        _alerta = "Modo Devolución (Nota de Crédito F4) activado: los artículos ingresados se reintegrarán al inventario.";
-        FocusUpc();
+        _alerta = "Modo Devolución (Nota de Crédito F4) activado: selecciona el DTE original y los artículos a devolver.";
     }
 
     private void AbrirModalRetiro() { _retiroMonto = 0; _retiroMotivo = ""; _mostrarRetiro = true; }
