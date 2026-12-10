@@ -799,3 +799,234 @@ def iniciar_contingencia_fel(codigo_motivo: str, descripcion_motivo: str) -> dic
 
 def detener_contingencia_fel() -> dict:
     return _fel_request("POST", "/api/Contingency/stop", body={})
+
+
+def emitir_fse_fel(db: Session, datos: dict) -> dict:
+    """
+    Emite y transmite una Factura de Sujeto Excluido — FSE (`14`, v2 — fe-fse-v2.json)
+    vía `POST /api/Dtes/emit` en FEL-SV (para compras o servicios a proveedores no contribuyentes).
+    """
+    if not fel_esta_configurado():
+        raise HTTPException(status_code=503, detail="La integración FEL-SV no está habilitada en el servidor.")
+
+    cfg = db.query(ConfiguracionNegocio).filter(ConfiguracionNegocio.id_configuracion == 1).first()
+    ambiente = cfg.dte_ambiente if cfg and cfg.dte_ambiente else "00"
+    estab = (cfg.cod_establecimiento_mh if cfg and cfg.cod_establecimiento_mh else "M001")[:4].upper().ljust(4, "0")
+    pv = (cfg.cod_punto_venta_mh if cfg and cfg.cod_punto_venta_mh else "P001")[:4].upper().ljust(4, "0")
+
+    seq_num = int(datetime.now().timestamp() * 1000) % 1_000_000_000_000_000
+    numero_control = f"DTE-14-{estab}{pv}-{seq_num:015d}"
+    codigo_generacion = str(uuid.uuid4()).upper()
+
+    doc_digits = _solo_digitos(datos.get("num_documento"))
+    tipo_doc = datos.get("tipo_documento_mh") or ("36" if len(doc_digits) == 14 else "13")
+    if len(doc_digits) == 14:
+        tipo_doc = "36"
+    elif tipo_doc == "13" and len(doc_digits) != 9:
+        raise HTTPException(
+            status_code=400,
+            detail=f"El DUI del sujeto excluido debe tener exactamente 9 dígitos (ingresado: '{doc_digits}').",
+        )
+    elif tipo_doc == "36" and len(doc_digits) not in (9, 14):
+        raise HTTPException(
+            status_code=400,
+            detail="El NIT del sujeto excluido debe tener 14 dígitos o 9 dígitos de DUI homologado.",
+        )
+
+    correo_ok, correo_valido, correo_err = validar_correo_dte(datos.get("correo"))
+    if not correo_ok:
+        raise HTTPException(status_code=400, detail=correo_err)
+
+    direccion_dte = construir_direccion_dte20(
+        datos.get("cod_departamento") or "14",
+        datos.get("cod_municipio") or "20",
+        datos.get("direccion") or "La Unión, El Salvador",
+    )
+
+    sujeto = {
+        "tipoDocumento": tipo_doc,
+        "numDocumento": doc_digits,
+        "nombre": datos["nombre"].strip(),
+        "codActividad": (datos.get("cod_actividad") or "10005").strip(),
+        "descActividad": (datos.get("desc_actividad") or "Otros").strip(),
+        "direccion": direccion_dte,
+    }
+    tel = _solo_digitos(datos.get("telefono"))
+    if tel:
+        sujeto["telefono"] = tel
+    if correo_valido:
+        sujeto["correo"] = correo_valido
+
+    cuerpo = []
+    total_compra = Decimal("0.00")
+    for idx, it in enumerate(datos["items"], start=1):
+        cant = round2(Decimal(str(it["cantidad"])))
+        p_uni = round4(Decimal(str(it["precio_uni"])))
+        desc = round2(Decimal(str(it.get("descuento", 0))))
+        sub_linea = round2(max(Decimal("0.00"), (cant * p_uni) - desc))
+        total_compra += sub_linea
+        item_obj = {
+            "tipoItem": int(it.get("tipo_item", 1)),
+            "codigo": f"FSE-{idx:03d}",
+            "descripcion": str(it["descripcion"]).strip()[:200],
+            "cantidad": float(cant),
+            "uniMedida": 59 if int(it.get("tipo_item", 1)) == 1 else 99,
+            "precioUni": float(p_uni),
+        }
+        if desc > 0:
+            item_obj["montoDescu"] = float(desc)
+        cuerpo.append(item_obj)
+
+    ret_renta = round2(total_compra * Decimal("0.10")) if datos.get("aplicar_retencion_renta") else Decimal("0.00")
+    total_pagar = round2(max(Decimal("0.00"), total_compra - ret_renta))
+
+    raw_dte = {
+        "identificacion": {
+            "ambiente": ambiente,
+            "tipoDte": "14",
+            "numeroControl": numero_control,
+            "codigoGeneracion": codigo_generacion,
+        },
+        "receptor": sujeto,
+        "sujetoExcluido": sujeto,
+        "cuerpoDocumento": cuerpo,
+        "resumen": {
+            "condicionOperacion": int(datos.get("condicion_operacion", 1)),
+            "formaPago": datos.get("forma_pago") or "01",
+            "reteRenta": float(ret_renta),
+            "observaciones": (datos.get("observaciones") or "").strip() or None,
+        },
+    }
+
+    payload = {
+        "rawDteJson": json.dumps(raw_dte, ensure_ascii=False),
+        "tipoDte": "14",
+        "numeroControl": numero_control,
+        "receptorDocumento": doc_digits,
+        "receptorNombre": sujeto["nombre"],
+        "montoTotal": float(total_pagar),
+    }
+
+    resp = _fel_request("POST", "/api/Dtes/emit", body=payload)
+    dte_id = str(resp.get("dteId") or resp.get("id") or "").strip() or None
+    sello = str(resp.get("selloRecepcion") or resp.get("selloRecibido") or resp.get("sello_recibido") or "").strip() or None
+    cod_gen_remoto = str(resp.get("codigoGeneracion") or "").strip().upper() or codigo_generacion
+    estado_raw = str(resp.get("estado") or resp.get("status") or "").strip().upper()
+    if estado_raw in ("PROCESADO", "PROCESSED", "ACEPTADO", "APROBADO") or sello:
+        estado = "PROCESADO"
+    elif "CONTING" in estado_raw:
+        estado = "CONTINGENCIA"
+    elif estado_raw in ("RECHAZADO", "REJECTED", "ERROR"):
+        estado = "RECHAZADO"
+    else:
+        estado = estado_raw or "PENDIENTE"
+
+    pdf_url = json_url = ticket_url = None
+    if dte_id and estado != "RECHAZADO":
+        try:
+            base = settings.FEL_API_BASE_URL.strip()
+            links = _fel_request("GET", f"/api/Dtes/{urllib.parse.quote(dte_id, safe='')}/public-link")
+            pdf_url = _resolve_public_url(base, links.get("pdfUrl") or links.get("pdf_url"))
+            json_url = _resolve_public_url(base, links.get("jsonUrl") or links.get("json_url"))
+            ticket_url = _resolve_public_url(base, links.get("ticketUrl") or links.get("ticket_url"))
+        except Exception:
+            logger.warning("No se pudieron obtener enlaces públicos FEL para FSE dte_id=%s", dte_id)
+
+    err_msg = extraer_mensaje_error_dte(resp) if estado == "RECHAZADO" else None
+    if estado == "RECHAZADO":
+        logger.warning("FEL-SV FSE-14 RECHAZADO num=%s motivo=%s", numero_control, err_msg or str(resp)[:350])
+
+    return {
+        "dte_tipo": "14",
+        "dte_id_remoto": dte_id,
+        "codigo_generacion": cod_gen_remoto,
+        "numero_control": numero_control,
+        "sello_recibido": sello,
+        "estado": estado,
+        "mensaje_error": err_msg,
+        "monto_compra": float(total_compra),
+        "retencion_renta": float(ret_renta),
+        "total_pagar": float(total_pagar),
+        "pdf_url": pdf_url,
+        "ticket_url": ticket_url,
+        "json_url": json_url,
+    }
+
+
+def emitir_eop_fel(items_in: list[dict]) -> dict:
+    """
+    Emite y transmite un Evento de Operaciones Especiales — EOP (`17`, v1 — fe-eop-v1.json)
+    vía `POST /api/Events/eop` según MANUAL_INTEGRACION_POS.md Sec. 4.3.
+    """
+    if not fel_esta_configurado():
+        raise HTTPException(status_code=503, detail="La integración FEL-SV no está habilitada en el servidor.")
+
+    hoy_sv = _fecha_sv(None).strftime("%Y-%m-%d")
+    items_payload = []
+    monto_total = Decimal("0.00")
+    for it in items_in:
+        cant = int(it["cantidad"])
+        p_uni = round4(Decimal(str(it["precio_uni"])))
+        v_grav = (
+            round2(Decimal(str(it["venta_gravada"])))
+            if it.get("venta_gravada") is not None
+            else round2(Decimal(cant) * p_uni)
+        )
+        monto_total += v_grav
+        fec_raw = it.get("fecha_emision")
+        fec_str = fec_raw.isoformat() if hasattr(fec_raw, "isoformat") else (str(fec_raw).strip() if fec_raw else hoy_sv)
+        items_payload.append(
+            {
+                "tipoDocumento": str(it["tipo_documento"]).strip(),
+                "fechaEmision": fec_str,
+                "cantidad": cant,
+                "descripcion": str(it["descripcion"]).strip()[:250],
+                "docDel": str(it["doc_del"]).strip()[:30],
+                "docAl": str(it["doc_al"]).strip()[:30],
+                "precioUni": float(p_uni),
+                "ventaGravada": float(v_grav),
+            }
+        )
+
+    resp = _fel_request("POST", "/api/Events/eop", body={"items": items_payload})
+    event_id = str(resp.get("eventId") or resp.get("dteId") or resp.get("id") or "").strip() or None
+    sello = str(resp.get("selloRecepcion") or resp.get("selloRecibido") or resp.get("sello_recibido") or "").strip() or None
+    cod_gen = str(resp.get("codigoGeneracion") or resp.get("codigo_generacion") or "").strip().upper() or None
+    estado_raw = str(resp.get("estado") or resp.get("status") or "").strip().upper()
+    if estado_raw in ("PROCESADO", "PROCESSED", "ACEPTADO", "APROBADO") or sello:
+        estado = "PROCESADO"
+    elif "CONTING" in estado_raw:
+        estado = "CONTINGENCIA"
+    elif estado_raw in ("RECHAZADO", "REJECTED", "ERROR"):
+        estado = "RECHAZADO"
+    else:
+        estado = estado_raw or "PENDIENTE"
+
+    err_msg = extraer_mensaje_error_dte(resp) if estado == "RECHAZADO" else None
+    if estado == "RECHAZADO":
+        logger.warning("FEL-SV EOP-17 RECHAZADO motivo=%s", err_msg or str(resp)[:350])
+
+    return {
+        "tipo_evento": "17",
+        "event_id": event_id,
+        "codigo_generacion": cod_gen,
+        "sello_recibido": sello,
+        "estado": estado,
+        "mensaje_error": err_msg,
+        "monto_total": float(round2(monto_total)),
+        "items_enviados": len(items_payload),
+    }
+
+
+def listar_eventos_fel() -> list[dict]:
+    """Consulta el historial de Eventos 17 (EOP) y 18 (ERET) registrados en FEL-SV (`GET /api/Events`)."""
+    if not fel_esta_configurado():
+        return []
+    data = _fel_request("GET", "/api/Events")
+    if isinstance(data, list):
+        return data
+    if isinstance(data, dict):
+        for k in ("items", "events", "eventos", "data"):
+            if isinstance(data.get(k), list):
+                return data[k]
+    return []

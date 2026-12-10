@@ -120,6 +120,8 @@ public sealed class ThermalPrintService
         "04" => "NOTA DE REMISIÓN (DTE-04 · v4)",
         "05" => "NOTA DE CRÉDITO (DTE-05 · v4)",
         "06" => "NOTA DE DÉBITO (DTE-06 · v4)",
+        "14" => "FACTURA DE SUJETO EXCLUIDO (DTE-14 · v2)",
+        "17" => "EVENTO DE OPERACIONES ESPECIALES — EOP (DTE-17 · v1)",
         "18" => "EVENTO DE RETORNO — ERET (DTE-18 · v1)",
         _ => fallbackTitulo.ToUpperInvariant(),
     };

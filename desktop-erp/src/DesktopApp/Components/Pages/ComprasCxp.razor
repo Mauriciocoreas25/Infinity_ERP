@@ -9,6 +9,7 @@
         <span style="font-size:12px; color:var(--text-muted);">Escaneo UPC / buscador con teclado · Carga costo real desde BD · Variaciones envían propuesta a Cambios de Precio preservando margen</span>
     </div>
     <div style="display:flex; gap:8px;">
+        <button class="btn btn-primary" @onclick="AbrirModalFseAsync"><i class="bi bi-file-earmark-text"></i> + Emitir FSE (14)</button>
         <button class="btn" @onclick="AbrirModalProveedoresAsync"><i class="bi bi-building"></i> Proveedores (CRUD)</button>
         <button class="btn" @onclick="CargarAsync">Refrescar</button>
     </div>
@@ -398,7 +399,196 @@
     </div>
 }
 
-<!-- MODAL 3: PAGO A PROVEEDOR (CxP) -->
+<!-- MODAL 3: FACTURA DE SUJETO EXCLUIDO (FSE — DTE 14 v2) -->
+@if (_mostrarFseModal)
+{
+    var totalFse = _fseForm.Items.Sum(i => FinancialRoundingHelper.Round2(Math.Max(0m, (i.Cantidad * i.PrecioUni) - i.Descuento)));
+    var rentaFse = _fseForm.AplicarRetencionRenta ? FinancialRoundingHelper.Round2(totalFse * 0.10m) : 0m;
+    var pagarFse = Math.Max(0m, totalFse - rentaFse);
+
+    <div class="modal-backdrop">
+        <div class="modal-card" style="width:780px; max-height:92vh; overflow-y:auto;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+                <div>
+                    <h3 style="margin:0;">Factura de Sujeto Excluido — FSE (DTE-14 · v2)</h3>
+                    <span style="font-size:12px; color:var(--text-muted);">Para compras de bienes o servicios a personas/proveedores no contribuyentes IVA (sin NRC)</span>
+                </div>
+                <button class="btn" @onclick="() => _mostrarFseModal = false">Cerrar</button>
+            </div>
+
+            @if (!string.IsNullOrWhiteSpace(_fseError))
+            {
+                <div class="badge badge-danger" style="width:100%; padding:8px 10px; margin-bottom:10px; white-space:normal;">@_fseError</div>
+            }
+
+            @if (_fseResultado is not null)
+            {
+                var okFse = _fseResultado.Estado == "PROCESADO";
+                <div style="padding:10px 12px; border-radius:8px; margin-bottom:12px; border:1px solid var(--border-strong); background:#FAF9F5; font-size:12px;">
+                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+                        <b>Resultado FEL-SV (FSE DTE-14)</b>
+                        <span class="badge @(okFse ? "badge-ok" : "badge-danger")">@_fseResultado.Estado</span>
+                    </div>
+                    <div class="mono">N° Control: @_fseResultado.NumeroControl</div>
+                    <div class="mono">Cód. Gen.: @_fseResultado.CodigoGeneracion</div>
+                    @if (!string.IsNullOrWhiteSpace(_fseResultado.SelloRecibido))
+                    {
+                        <div class="mono" style="color:var(--primary); font-weight:700;">Sello MH: @_fseResultado.SelloRecibido</div>
+                    }
+                    @if (!string.IsNullOrWhiteSpace(_fseResultado.MensajeError))
+                    {
+                        <div style="color:var(--danger-text); font-weight:700; margin-top:4px;">Motivo MH: @_fseResultado.MensajeError</div>
+                    }
+                    <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:8px;">
+                        @if (!string.IsNullOrWhiteSpace(_fseResultado.PdfUrl))
+                        {
+                            <button class="btn btn-primary" style="padding:4px 10px; font-size:12px;" @onclick="() => AbrirUrlSegura(_fseResultado.PdfUrl)">PDF A4</button>
+                        }
+                        @if (!string.IsNullOrWhiteSpace(_fseResultado.TicketUrl))
+                        {
+                            <button class="btn" style="padding:4px 10px; font-size:12px;" @onclick="() => AbrirUrlSegura(_fseResultado.TicketUrl)">Ticket 80mm</button>
+                        }
+                        @if (!string.IsNullOrWhiteSpace(_fseResultado.JsonUrl))
+                        {
+                            <button class="btn" style="padding:4px 10px; font-size:12px;" @onclick="() => AbrirUrlSegura(_fseResultado.JsonUrl)">JSON MH</button>
+                        }
+                    </div>
+                </div>
+            }
+
+            <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px; margin-bottom:10px;">
+                <div style="grid-column:1 / -1;">
+                    <label style="font-size:11px; font-weight:700;">Precargar desde proveedor registrado (opcional)</label>
+                    <select class="input" @onchange="OnPrecargarProveedorFse">
+                        <option value="">-- Ingresar sujeto excluido manualmente --</option>
+                        @foreach (var pr in _proveedoresActivos)
+                        {
+                            <option value="@pr.IdProveedor">@pr.Nombre @(string.IsNullOrWhiteSpace(pr.Nit) ? "" : $"({pr.Nit})")</option>
+                        }
+                    </select>
+                </div>
+                <div style="grid-column:1 / 3;">
+                    <label style="font-size:11px; font-weight:700;">Nombre del Sujeto Excluido *</label>
+                    <input class="input" @bind="_fseForm.Nombre" placeholder="Ej. José Morales (Flete / Carpintería)" />
+                </div>
+                <div>
+                    <label style="font-size:11px; font-weight:700;">Tipo Documento</label>
+                    <select class="input" @bind="_fseForm.TipoDocumentoMh">
+                        <option value="13">13 - DUI (9 dígitos)</option>
+                        <option value="36">36 - NIT (14 dígitos)</option>
+                        <option value="02">02 - Carnet Residente</option>
+                        <option value="03">03 - Pasaporte</option>
+                        <option value="37">37 - Otro</option>
+                    </select>
+                </div>
+                <div>
+                    <label style="font-size:11px; font-weight:700;">Número de Documento *</label>
+                    <input class="input mono" @bind="_fseForm.NumDocumento" placeholder="012345678" />
+                </div>
+                <div>
+                    <label style="font-size:11px; font-weight:700;">Teléfono</label>
+                    <input class="input mono" @bind="_fseForm.Telefono" placeholder="7000-0000" />
+                </div>
+                <div>
+                    <label style="font-size:11px; font-weight:700;">Correo (opcional)</label>
+                    <input class="input" @bind="_fseForm.Correo" placeholder="correo@ejemplo.com" />
+                </div>
+                <div>
+                    <label style="font-size:11px; font-weight:700;">Departamento (CAT-012)</label>
+                    <select class="input" value="@_fseForm.CodDepartamento" @onchange="OnFseDeptoChanged">
+                        @foreach (var d in _mh.Departamentos)
+                        {
+                            <option value="@d.Codigo">@d.Codigo - @d.Nombre</option>
+                        }
+                    </select>
+                </div>
+                <div>
+                    <label style="font-size:11px; font-weight:700;">Municipio (CAT-013)</label>
+                    <select class="input" @bind="_fseForm.CodMunicipio">
+                        @foreach (var m in MunicipiosFse)
+                        {
+                            <option value="@m.Codigo">@m.Codigo - @m.Nombre</option>
+                        }
+                    </select>
+                </div>
+                <div>
+                    <label style="font-size:11px; font-weight:700;">Forma de Pago</label>
+                    <select class="input" @bind="_fseForm.FormaPago">
+                        <option value="01">01 - Efectivo</option>
+                        <option value="05">05 - Transferencia</option>
+                        <option value="03">03 - Tarjeta</option>
+                        <option value="99">99 - Otros</option>
+                    </select>
+                </div>
+                <div style="grid-column:1 / -1;">
+                    <label style="font-size:11px; font-weight:700;">Dirección exacta (complemento) *</label>
+                    <input class="input" @bind="_fseForm.Direccion" placeholder="Ej. Barrio El Centro, La Unión" />
+                </div>
+            </div>
+
+            <div style="margin-bottom:10px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                    <b style="font-size:12px;">Detalle de Bienes o Servicios Adquiridos</b>
+                    <button class="btn" style="padding:3px 9px; font-size:11px;" @onclick="AgregarLineaFse">+ Agregar Línea</button>
+                </div>
+                <table class="table">
+                    <thead>
+                        <tr>
+                            <th style="width:110px;">Tipo</th>
+                            <th>Descripción *</th>
+                            <th style="width:85px;">Cant.</th>
+                            <th style="width:105px;">P. Unit. ($)</th>
+                            <th style="width:95px; text-align:right;">Subtotal</th>
+                            <th style="width:40px;"></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var it in _fseForm.Items)
+                        {
+                            <tr>
+                                <td>
+                                    <select class="input" style="padding:3px 6px; font-size:12px;" @bind="it.TipoItem">
+                                        <option value="1">1 - Bien</option>
+                                        <option value="2">2 - Servicio</option>
+                                    </select>
+                                </td>
+                                <td><input class="input" style="padding:4px 7px; font-size:12px;" @bind="it.Descripcion" placeholder="Ej. Flete de arena / Compra madera" /></td>
+                                <td><input class="input num" style="padding:4px 6px; font-size:12px;" type="number" step="1" min="0.01" @bind="it.Cantidad" /></td>
+                                <td><input class="input num" style="padding:4px 6px; font-size:12px;" type="number" step="0.01" min="0.01" @bind="it.PrecioUni" /></td>
+                                <td class="num" style="text-align:right; font-weight:700;">$@FinancialRoundingHelper.Round2(it.Cantidad * it.PrecioUni).ToString("0.00")</td>
+                                <td>
+                                    @if (_fseForm.Items.Count > 1)
+                                    {
+                                        <button class="btn btn-danger" style="padding:2px 6px; font-size:11px;" @onclick="() => _fseForm.Items.Remove(it)">×</button>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; padding-top:8px; border-top:1px solid var(--border-color);">
+                <label style="font-size:12px; font-weight:600;">
+                    <input type="checkbox" @bind="_fseForm.AplicarRetencionRenta" /> Aplicar Retención Renta 10% (Servicios)
+                </label>
+                <div style="text-align:right; font-size:13px;">
+                    <div>Total Compra: <b class="num">$@totalFse.ToString("0.00")</b> @(rentaFse > 0 ? $"· Ret. Renta 10%: -${rentaFse:0.00}" : "")</div>
+                    <div style="font-size:16px; font-weight:800; color:var(--primary);">TOTAL A PAGAR: $@pagarFse.ToString("0.00")</div>
+                </div>
+            </div>
+
+            <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:12px;">
+                <button class="btn" @onclick="() => _mostrarFseModal = false">Cerrar</button>
+                <button class="btn btn-primary" disabled="@_emitiendoFse" @onclick="EmitirFseAsync">
+                    @(_emitiendoFse ? "Transmitiendo a Hacienda..." : "Emitir FSE (14) en Hacienda")
+                </button>
+            </div>
+        </div>
+    </div>
+}
+
+<!-- MODAL 4: PAGO A PROVEEDOR (CxP) -->
 @if (_cxpSeleccionada is not null)
 {
     <div class="modal-backdrop">
@@ -463,6 +653,17 @@
     private bool _mostrarProveedoresModal;
     private ProveedorDto _provForm = new();
     private int? _editandoProvId;
+
+    // Modal FSE (14)
+    private bool _mostrarFseModal;
+    private CatalogosMhDto _mh = new();
+    private EmitirFseRequestDto _fseForm = new();
+    private FseResultadoDto? _fseResultado;
+    private string _fseError = "";
+    private bool _emitiendoFse;
+
+    private List<CatalogoMhItemDto> MunicipiosFse =>
+        _mh.Municipios.TryGetValue(_fseForm.CodDepartamento ?? "14", out var list) ? list : new();
 
     // Modal Pago CxP
     private CxpResumenDto? _cxpSeleccionada;
@@ -790,6 +991,79 @@
             _proveedoresTodos = await Api.ObtenerProveedoresAsync(incluirInactivos: true);
             await CargarAsync();
         }
+    }
+
+    // === FSE (14 — FACTURA DE SUJETO EXCLUIDO) ===
+    private async Task AbrirModalFseAsync()
+    {
+        if (_mh.Departamentos.Count == 0)
+            _mh = await Api.ObtenerCatalogosMhAsync();
+        _fseResultado = null;
+        _fseError = "";
+        _fseForm = new EmitirFseRequestDto
+        {
+            CodDepartamento = "14",
+            CodMunicipio = "20",
+            Direccion = "La Unión, El Salvador",
+            Items = [new ItemFseRequestDto { TipoItem = 2, Descripcion = "", Cantidad = 1, PrecioUni = 0m }]
+        };
+        _mostrarFseModal = true;
+    }
+
+    private void OnPrecargarProveedorFse(ChangeEventArgs e)
+    {
+        if (!int.TryParse(e.Value?.ToString(), out var pid)) return;
+        var pr = _proveedoresActivos.FirstOrDefault(p => p.IdProveedor == pid);
+        if (pr is null) return;
+        _fseForm.Nombre = pr.Nombre;
+        _fseForm.NumDocumento = pr.Nit ?? "";
+        var digits = new string((pr.Nit ?? "").Where(char.IsDigit).ToArray());
+        _fseForm.TipoDocumentoMh = digits.Length == 14 ? "36" : "13";
+        _fseForm.Telefono = pr.Telefono;
+        _fseForm.Correo = pr.Correo;
+        if (!string.IsNullOrWhiteSpace(pr.Direccion)) _fseForm.Direccion = pr.Direccion;
+    }
+
+    private void OnFseDeptoChanged(ChangeEventArgs e)
+    {
+        _fseForm.CodDepartamento = e.Value?.ToString() ?? "14";
+        _fseForm.CodMunicipio = MunicipiosFse.FirstOrDefault()?.Codigo ?? "";
+    }
+
+    private void AgregarLineaFse() =>
+        _fseForm.Items.Add(new ItemFseRequestDto { TipoItem = 1, Descripcion = "", Cantidad = 1, PrecioUni = 0m });
+
+    private async Task EmitirFseAsync()
+    {
+        _fseError = "";
+        if (string.IsNullOrWhiteSpace(_fseForm.Nombre) || string.IsNullOrWhiteSpace(_fseForm.NumDocumento) || string.IsNullOrWhiteSpace(_fseForm.Direccion))
+        {
+            _fseError = "Completa nombre, número de documento y dirección del sujeto excluido.";
+            return;
+        }
+        if (_fseForm.Items.Any(i => string.IsNullOrWhiteSpace(i.Descripcion) || i.Cantidad <= 0 || i.PrecioUni <= 0))
+        {
+            _fseError = "Todas las líneas deben tener descripción, cantidad > 0 y precio unitario > 0.";
+            return;
+        }
+        _emitiendoFse = true;
+        var (ok, res, err) = await Api.EmitirFseAsync(_fseForm);
+        _emitiendoFse = false;
+        if (!ok || res is null)
+        {
+            _fseError = err;
+            return;
+        }
+        _fseResultado = res;
+    }
+
+    private void AbrirUrlSegura(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return;
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)) return;
+        if (uri.Scheme != Uri.UriSchemeHttps && !(uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback)) return;
+        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true }); }
+        catch { }
     }
 
     // === PAGOS CxP ===

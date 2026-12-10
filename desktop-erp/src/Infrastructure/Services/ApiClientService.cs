@@ -921,6 +921,38 @@ public sealed class ApiClientService : IDisposable
         catch { return (false, "Sin conexión con el servidor."); }
     }
 
+    public async Task<(bool Ok, FseResultadoDto? Resultado, string Error)> EmitirFseAsync(EmitirFseRequestDto dto)
+    {
+        try
+        {
+            var resp = await _http.PostAsJsonAsync($"{BaseUrl}/api/v1/fel/fse", dto);
+            if (!resp.IsSuccessStatusCode)
+                return (false, null, await ExtractErrorAsync(resp, "No se pudo emitir la Factura de Sujeto Excluido (FSE 14)."));
+            var res = await resp.Content.ReadFromJsonAsync<FseResultadoDto>();
+            return (res is not null, res, res is null ? "Respuesta inválida del servidor FEL." : string.Empty);
+        }
+        catch { return (false, null, "Sin conexión con el servidor para emitir FSE (14)."); }
+    }
+
+    public async Task<(bool Ok, EopResultadoDto? Resultado, string Error)> EmitirEopAsync(List<ItemEopRequestDto> items)
+    {
+        try
+        {
+            var resp = await _http.PostAsJsonAsync($"{BaseUrl}/api/v1/fel/eventos/eop", new { items });
+            if (!resp.IsSuccessStatusCode)
+                return (false, null, await ExtractErrorAsync(resp, "No se pudo emitir el Evento de Operaciones Especiales (EOP 17)."));
+            var res = await resp.Content.ReadFromJsonAsync<EopResultadoDto>();
+            return (res is not null, res, res is null ? "Respuesta inválida del servidor FEL." : string.Empty);
+        }
+        catch { return (false, null, "Sin conexión con el servidor para emitir EOP (17)."); }
+    }
+
+    public async Task<List<EventoFelItemDto>> ObtenerEventosFelAsync()
+    {
+        try { return await _http.GetFromJsonAsync<List<EventoFelItemDto>>($"{BaseUrl}/api/v1/fel/eventos") ?? new(); }
+        catch { return new(); }
+    }
+
     // === USUARIOS Y ROLES (ADMIN) ===
     public async Task<List<RolDto>> ObtenerRolesAsync()
     {

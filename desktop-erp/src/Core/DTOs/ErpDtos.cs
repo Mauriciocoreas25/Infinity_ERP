@@ -497,8 +497,99 @@ public sealed class VentaDetalleCompletoDto
     [JsonPropertyName("dte_pdf_url")] public string? DtePdfUrl { get; set; }
     [JsonPropertyName("dte_ticket_url")] public string? DteTicketUrl { get; set; }
     [JsonPropertyName("dte_json_url")] public string? DteJsonUrl { get; set; }
+    [JsonPropertyName("dte_ambiente")] public string? DteAmbiente { get; set; }
+    [JsonPropertyName("dte_qr_url")] public string? DteQrUrl { get; set; }
+    [JsonPropertyName("dte_error")] public string? DteError { get; set; }
+    [JsonPropertyName("emisor")] public EmisorDteDto? Emisor { get; set; }
+    [JsonPropertyName("receptor")] public ReceptorDteDto? Receptor { get; set; }
+    [JsonPropertyName("doc_relacionado")] public DocRelacionadoDteDto? DocRelacionado { get; set; }
     [JsonPropertyName("fecha_hora")] public DateTime FechaHora { get; set; }
     [JsonPropertyName("detalles")] public List<VentaDetalleLineaDto> Detalles { get; set; } = new();
+}
+
+public sealed class ItemFseRequestDto
+{
+    [JsonPropertyName("tipo_item")] public int TipoItem { get; set; } = 1;
+    [JsonPropertyName("descripcion")] public string Descripcion { get; set; } = string.Empty;
+    [JsonPropertyName("cantidad")] public decimal Cantidad { get; set; } = 1m;
+    [JsonPropertyName("precio_uni")] public decimal PrecioUni { get; set; }
+    [JsonPropertyName("descuento")] public decimal Descuento { get; set; }
+}
+
+public sealed class EmitirFseRequestDto
+{
+    [JsonPropertyName("nombre")] public string Nombre { get; set; } = string.Empty;
+    [JsonPropertyName("tipo_documento_mh")] public string TipoDocumentoMh { get; set; } = "13";
+    [JsonPropertyName("num_documento")] public string NumDocumento { get; set; } = string.Empty;
+    [JsonPropertyName("cod_departamento")] public string CodDepartamento { get; set; } = "14";
+    [JsonPropertyName("cod_municipio")] public string CodMunicipio { get; set; } = "20";
+    [JsonPropertyName("direccion")] public string Direccion { get; set; } = string.Empty;
+    [JsonPropertyName("telefono")] public string? Telefono { get; set; }
+    [JsonPropertyName("correo")] public string? Correo { get; set; }
+    [JsonPropertyName("cod_actividad")] public string? CodActividad { get; set; } = "10005";
+    [JsonPropertyName("desc_actividad")] public string? DescActividad { get; set; } = "Otros";
+    [JsonPropertyName("condicion_operacion")] public int CondicionOperacion { get; set; } = 1;
+    [JsonPropertyName("forma_pago")] public string FormaPago { get; set; } = "01";
+    [JsonPropertyName("aplicar_retencion_renta")] public bool AplicarRetencionRenta { get; set; }
+    [JsonPropertyName("observaciones")] public string? Observaciones { get; set; }
+    [JsonPropertyName("items")] public List<ItemFseRequestDto> Items { get; set; } = new();
+}
+
+public sealed class FseResultadoDto
+{
+    [JsonPropertyName("dte_tipo")] public string DteTipo { get; set; } = "14";
+    [JsonPropertyName("dte_id_remoto")] public string? DteIdRemoto { get; set; }
+    [JsonPropertyName("codigo_generacion")] public string? CodigoGeneracion { get; set; }
+    [JsonPropertyName("numero_control")] public string? NumeroControl { get; set; }
+    [JsonPropertyName("sello_recibido")] public string? SelloRecibido { get; set; }
+    [JsonPropertyName("estado")] public string Estado { get; set; } = string.Empty;
+    [JsonPropertyName("mensaje_error")] public string? MensajeError { get; set; }
+    [JsonPropertyName("monto_compra")] public decimal MontoCompra { get; set; }
+    [JsonPropertyName("retencion_renta")] public decimal RetencionRenta { get; set; }
+    [JsonPropertyName("total_pagar")] public decimal TotalPagar { get; set; }
+    [JsonPropertyName("pdf_url")] public string? PdfUrl { get; set; }
+    [JsonPropertyName("ticket_url")] public string? TicketUrl { get; set; }
+    [JsonPropertyName("json_url")] public string? JsonUrl { get; set; }
+}
+
+public sealed class ItemEopRequestDto
+{
+    [JsonPropertyName("tipo_documento")] public string TipoDocumento { get; set; } = "02";
+    [JsonPropertyName("fecha_emision")] public string? FechaEmision { get; set; }
+    [JsonPropertyName("cantidad")] public int Cantidad { get; set; } = 1;
+    [JsonPropertyName("descripcion")] public string Descripcion { get; set; } = "Resumen diario de Facturas de Venta Simplificada";
+    [JsonPropertyName("doc_del")] public string DocDel { get; set; } = "00001";
+    [JsonPropertyName("doc_al")] public string DocAl { get; set; } = "00001";
+    [JsonPropertyName("precio_uni")] public decimal PrecioUni { get; set; } = 1.00m;
+    [JsonPropertyName("venta_gravada")] public decimal? VentaGravada { get; set; }
+}
+
+public sealed class EopResultadoDto
+{
+    [JsonPropertyName("tipo_evento")] public string TipoEvento { get; set; } = "17";
+    [JsonPropertyName("event_id")] public string? EventId { get; set; }
+    [JsonPropertyName("codigo_generacion")] public string? CodigoGeneracion { get; set; }
+    [JsonPropertyName("sello_recibido")] public string? SelloRecibido { get; set; }
+    [JsonPropertyName("estado")] public string Estado { get; set; } = string.Empty;
+    [JsonPropertyName("mensaje_error")] public string? MensajeError { get; set; }
+    [JsonPropertyName("monto_total")] public decimal MontoTotal { get; set; }
+    [JsonPropertyName("items_enviados")] public int ItemsEnviados { get; set; }
+}
+
+public sealed class EventoFelItemDto
+{
+    [JsonPropertyName("id")] public string? Id { get; set; }
+    [JsonPropertyName("eventId")] public string? EventId { get; set; }
+    [JsonPropertyName("tipoEvento")] public string? TipoEvento { get; set; }
+    [JsonPropertyName("tipoDte")] public string? TipoDte { get; set; }
+    [JsonPropertyName("codigoGeneracion")] public string? CodigoGeneracion { get; set; }
+    [JsonPropertyName("estado")] public string? Estado { get; set; }
+    [JsonPropertyName("selloRecepcion")] public string? SelloRecepcion { get; set; }
+    [JsonPropertyName("selloRecibido")] public string? SelloRecibido { get; set; }
+    [JsonPropertyName("montoTotal")] public object? MontoTotal { get; set; }
+    [JsonPropertyName("fechaEmision")] public string? FechaEmision { get; set; }
+    [JsonPropertyName("createdAt")] public string? CreatedAt { get; set; }
+    [JsonPropertyName("mensajeRespuesta")] public string? MensajeRespuesta { get; set; }
 }
 
 public sealed class RolDto

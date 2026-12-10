@@ -1067,7 +1067,105 @@ def run_e2e():
         assert client.patch(f"/api/v1/proveedores/{pr_id}/estado", json={"estado": True}, headers=admin_headers).json()["estado"] is True
         print("[OK] 29. ERET 18 automático en devolución FE, margen preservado en Compras, Productos activar/desactivar y Proveedores CRUD")
 
-        # 30. A-04: Rate limiting en /auth/login
+        # 30. FSE (14 — Sujeto Excluido) + EOP (17 — Operaciones Especiales) + GET /api/v1/fel/eventos + RBAC Admin
+        def _fake_fse_eop_urlopen(req, timeout=20):
+            url = req.full_url
+            if "/api/Dtes/emit" in url:
+                sent = json.loads(req.data.decode("utf-8"))
+                assert sent["tipoDte"] == "14"
+                raw_inner = json.loads(sent["rawDteJson"])
+                assert raw_inner["sujetoExcluido"]["direccion"] == {
+                    "departamento": "14",
+                    "municipio": "20",
+                    "distrito": "08",
+                    "complemento": "Barrio El Centro, La Unión",
+                }
+                assert raw_inner["resumen"]["reteRenta"] == 10.0
+                return _FakeHttpResp({
+                    "dteId": "fse-uuid-1414",
+                    "selloRecepcion": "2026SELLOFSE1414",
+                    "estado": "Procesado",
+                })
+            if "/public-link" in url:
+                return _FakeHttpResp({
+                    "pdfUrl": "/public/dte/FSE14?format=pdf",
+                    "ticketUrl": "/public/dte/FSE14?format=ticket",
+                    "jsonUrl": "/public/dte/FSE14?format=json",
+                })
+            if "/api/Events/eop" in url:
+                body = json.loads(req.data.decode("utf-8"))
+                assert body["items"][0]["tipoDocumento"] == "02"
+                assert body["items"][0]["ventaGravada"] == 45.0
+                return _FakeHttpResp({
+                    "eventId": "eop-uuid-1717",
+                    "codigoGeneracion": "11111111-2222-3333-4444-555555555555",
+                    "selloRecepcion": "2026SELLOEOP1717",
+                    "estado": "Procesado",
+                })
+            if url.endswith("/api/Events"):
+                return _FakeHttpResp([{"tipoEvento": "17", "estado": "Procesado", "selloRecepcion": "2026SELLOEOP1717"}])
+            return _FakeHttpResp({"ok": True})
+
+        prev_fe, prev_fu, prev_ft, prev_fk = (
+            app_settings.FEL_ENABLED,
+            app_settings.FEL_API_BASE_URL,
+            app_settings.FEL_TENANT_ID,
+            app_settings.FEL_API_KEY,
+        )
+        app_settings.FEL_ENABLED = True
+        app_settings.FEL_API_BASE_URL = "https://fel-sv-demo.vercel.app"
+        app_settings.FEL_TENANT_ID = "11111111-2222-3333-4444-555555555555"
+        app_settings.FEL_API_KEY = "fel-test-api-key"
+        try:
+            with patch("urllib.request.urlopen", side_effect=_fake_fse_eop_urlopen):
+                fse_payload = {
+                    "nombre": "José Morales Fletes",
+                    "tipo_documento_mh": "13",
+                    "num_documento": "01234567-8",
+                    "cod_departamento": "14",
+                    "cod_municipio": "20",
+                    "direccion": "Barrio El Centro, La Unión",
+                    "aplicar_retencion_renta": True,
+                    "items": [{"tipo_item": 2, "descripcion": "Flete local de arena", "cantidad": "1", "precio_uni": "100.00"}],
+                }
+                # Cajero NO puede emitir FSE 14 ni EOP 17 (solo Admin)
+                assert client.post("/api/v1/fel/fse", json=fse_payload, headers=cajero_headers).status_code == 403
+                r_fse = client.post("/api/v1/fel/fse", json=fse_payload, headers=admin_headers)
+                assert r_fse.status_code == 201, r_fse.text
+                fse_res = r_fse.json()
+                assert fse_res["estado"] == "PROCESADO"
+                assert fse_res["sello_recibido"] == "2026SELLOFSE1414"
+                assert float(fse_res["retencion_renta"]) == 10.00 and float(fse_res["total_pagar"]) == 90.00
+                assert fse_res["pdf_url"].startswith("https://fel-sv-demo.vercel.app/public/dte/")
+
+                eop_payload = {
+                    "items": [
+                        {
+                            "tipo_documento": "02",
+                            "cantidad": 15,
+                            "descripcion": "Resumen diario de Facturas de Venta Simplificada",
+                            "doc_del": "00001",
+                            "doc_al": "00015",
+                            "precio_uni": "3.00",
+                            "venta_gravada": "45.00",
+                        }
+                    ]
+                }
+                assert client.post("/api/v1/fel/eventos/eop", json=eop_payload, headers=cajero_headers).status_code == 403
+                r_eop = client.post("/api/v1/fel/eventos/eop", json=eop_payload, headers=admin_headers)
+                assert r_eop.status_code == 201, r_eop.text
+                assert r_eop.json()["estado"] == "PROCESADO" and r_eop.json()["sello_recibido"] == "2026SELLOEOP1717"
+
+                ev_list = client.get("/api/v1/fel/eventos", headers=admin_headers).json()
+                assert len(ev_list) == 1 and ev_list[0]["tipoEvento"] == "17"
+        finally:
+            app_settings.FEL_ENABLED = prev_fe
+            app_settings.FEL_API_BASE_URL = prev_fu
+            app_settings.FEL_TENANT_ID = prev_ft
+            app_settings.FEL_API_KEY = prev_fk
+        print("[OK] 30. FSE (14 v2 con retención 10% + dir DTE 2.0), EOP (17 v1) y listado de Eventos FEL-SV")
+
+        # 31. A-04: Rate limiting en /auth/login
         rate_limiter.reset()
         got_429 = False
         for _ in range(15):
@@ -1076,12 +1174,12 @@ def run_e2e():
                 got_429 = True
                 break
         assert got_429, "Rate limiter no activó HTTP 429 en /auth/login"
-        print("[OK] 30. Rate limiting activo en /auth/login (HTTP 429 confirmado)")
+        print("[OK] 31. Rate limiting activo en /auth/login (HTTP 429 confirmado)")
 
     engine.dispose()
     if os.path.exists(TEST_DB):
         os.remove(TEST_DB)
-    print("\n=== TODAS LAS 30 PRUEBAS END-TO-END, FEL-SV DTE 2.0, WOMPI Y APPSEC PASARON AL 100% ===")
+    print("\n=== TODAS LAS 31 PRUEBAS END-TO-END, FEL-SV DTE 2.0, WOMPI Y APPSEC PASARON AL 100% ===")
 
 
 if __name__ == "__main__":

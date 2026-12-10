@@ -9,6 +9,10 @@
         <span style="font-size:12.5px; color:var(--text-muted);">Consulta de comprobantes emitidos por fecha, tipo de documento, cliente o estado</span>
     </div>
     <div style="display:flex; gap:8px;">
+        @if (Api.CurrentUser?.Rol == "Admin")
+        {
+            <button class="btn" @onclick="AbrirModalEventosAsync"><i class="bi bi-file-earmark-check"></i> Eventos DTE (EOP 17 / ERET 18)</button>
+        }
         <button class="btn" @onclick="CargarAsync"><i class="bi bi-arrow-clockwise"></i> Actualizar</button>
         <button class="btn btn-primary" @onclick='() => Nav.NavigateTo("/pos")'><i class="bi bi-cash-register"></i> Nueva Venta</button>
     </div>
@@ -172,6 +176,10 @@
                     {
                         <div class="mono" style="color:var(--primary);">Sello MH: @_detalleSeleccionado.DteSelloRecibido</div>
                     }
+                    @if (!string.IsNullOrWhiteSpace(_detalleSeleccionado.DteError))
+                    {
+                        <div style="color:var(--danger-text); font-weight:700; margin-top:4px;">Motivo MH: @_detalleSeleccionado.DteError</div>
+                    }
                     <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:8px;">
                         @if (_detalleSeleccionado.Estado != "Anulada" && _detalleSeleccionado.DteEstado != "PROCESADO")
                         {
@@ -260,6 +268,154 @@
     </div>
 }
 
+<!-- Modal Eventos DTE 2.0: EOP (17) e Historial de Eventos (17 / 18) -->
+@if (_mostrarEventosModal)
+{
+    <div class="modal-backdrop">
+        <div class="modal-card" style="width:820px; max-height:92vh; overflow-y:auto;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+                <div>
+                    <h3 style="margin:0;">Eventos DTE 2.0 — EOP (17) y ERET (18)</h3>
+                    <span style="font-size:12px; color:var(--text-muted);">Emisión de Evento de Operaciones Especiales (FVS 02 / Control Interno 97) e historial de eventos en FEL-SV</span>
+                </div>
+                <button class="btn" @onclick="() => _mostrarEventosModal = false">Cerrar</button>
+            </div>
+
+            <div style="display:flex; gap:8px; margin-bottom:12px;">
+                <button class="btn @(_tabEventos == "eop" ? "btn-primary" : "")" @onclick='() => _tabEventos = "eop"'>Emitir EOP (17)</button>
+                <button class="btn @(_tabEventos == "historial" ? "btn-primary" : "")" @onclick="CambiarAHistorialEventosAsync">Historial de Eventos (17 / 18)</button>
+            </div>
+
+            @if (_tabEventos == "eop")
+            {
+                @if (!string.IsNullOrWhiteSpace(_eopError))
+                {
+                    <div class="badge badge-danger" style="width:100%; padding:8px 10px; margin-bottom:10px; white-space:normal;">@_eopError</div>
+                }
+                @if (_eopResultado is not null)
+                {
+                    var okEop = _eopResultado.Estado == "PROCESADO";
+                    <div style="padding:10px 12px; border-radius:8px; margin-bottom:12px; border:1px solid var(--border-strong); background:#FAF9F5; font-size:12px;">
+                        <div style="display:flex; justify-content:space-between; align-items:center;">
+                            <b>Resultado EOP (Evento 17)</b>
+                            <span class="badge @(okEop ? "badge-ok" : "badge-danger")">@_eopResultado.Estado</span>
+                        </div>
+                        @if (!string.IsNullOrWhiteSpace(_eopResultado.CodigoGeneracion))
+                        {
+                            <div class="mono">Cód. Gen.: @_eopResultado.CodigoGeneracion</div>
+                        }
+                        @if (!string.IsNullOrWhiteSpace(_eopResultado.SelloRecibido))
+                        {
+                            <div class="mono" style="color:var(--primary); font-weight:700;">Sello MH: @_eopResultado.SelloRecibido</div>
+                        }
+                        @if (!string.IsNullOrWhiteSpace(_eopResultado.MensajeError))
+                        {
+                            <div style="color:var(--danger-text); font-weight:700; margin-top:4px;">Motivo MH: @_eopResultado.MensajeError</div>
+                        }
+                    </div>
+                }
+
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                    <b style="font-size:12px;">Lotes de Documentos a Reportar (Fecha El Salvador UTC-6)</b>
+                    <button class="btn" style="padding:3px 9px; font-size:11px;" @onclick="AgregarFilaEop">+ Agregar Fila</button>
+                </div>
+                <table class="table">
+                    <thead>
+                        <tr>
+                            <th style="width:120px;">Tipo Doc.</th>
+                            <th style="width:118px;">Fecha</th>
+                            <th>Descripción *</th>
+                            <th style="width:76px;">Del</th>
+                            <th style="width:76px;">Al</th>
+                            <th style="width:65px;">Cant.</th>
+                            <th style="width:88px;">P. Unit.</th>
+                            <th style="width:92px; text-align:right;">Gravada</th>
+                            <th style="width:36px;"></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var it in _eopItems)
+                        {
+                            var grav = FinancialRoundingHelper.Round2(it.Cantidad * it.PrecioUni);
+                            <tr>
+                                <td>
+                                    <select class="input" style="padding:3px 5px; font-size:11px;" @bind="it.TipoDocumento">
+                                        <option value="02">02 - FVS</option>
+                                        <option value="97">97 - Ctrl. Int.</option>
+                                    </select>
+                                </td>
+                                <td><input class="input mono" style="padding:3px 5px; font-size:11px;" @bind="it.FechaEmision" placeholder="YYYY-MM-DD" /></td>
+                                <td><input class="input" style="padding:3px 6px; font-size:11px;" @bind="it.Descripcion" /></td>
+                                <td><input class="input mono" style="padding:3px 5px; font-size:11px;" @bind="it.DocDel" /></td>
+                                <td><input class="input mono" style="padding:3px 5px; font-size:11px;" @bind="it.DocAl" /></td>
+                                <td><input class="input num" style="padding:3px 5px; font-size:11px;" type="number" min="1" @bind="it.Cantidad" /></td>
+                                <td><input class="input num" style="padding:3px 5px; font-size:11px;" type="number" step="0.01" min="0.01" @bind="it.PrecioUni" /></td>
+                                <td class="num" style="text-align:right; font-weight:700;">$@grav.ToString("0.00")</td>
+                                <td>
+                                    @if (_eopItems.Count > 1)
+                                    {
+                                        <button class="btn btn-danger" style="padding:2px 6px; font-size:11px;" @onclick="() => _eopItems.Remove(it)">×</button>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-top:12px;">
+                    <div style="font-size:14px; font-weight:800;">
+                        Total Gravado a Reportar: <span class="num" style="color:var(--primary);">$@_eopItems.Sum(i => FinancialRoundingHelper.Round2(i.Cantidad * i.PrecioUni)).ToString("0.00")</span>
+                    </div>
+                    <button class="btn btn-primary" disabled="@_emitiendoEop" @onclick="EmitirEopAsync">
+                        @(_emitiendoEop ? "Transmitiendo EOP (17)..." : "Emitir Evento EOP (17) en Hacienda")
+                    </button>
+                </div>
+            }
+            else
+            {
+                <div style="display:flex; justify-content:flex-end; margin-bottom:8px;">
+                    <button class="btn" style="padding:4px 10px; font-size:12px;" @onclick="CargarEventosFelAsync">Refrescar desde FEL-SV</button>
+                </div>
+                <table class="table">
+                    <thead>
+                        <tr>
+                            <th>Tipo</th>
+                            <th>Código Generación</th>
+                            <th>Estado</th>
+                            <th>Sello MH / Motivo</th>
+                            <th style="text-align:right;">Monto</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @if (_eventosFel.Count == 0)
+                        {
+                            <tr><td colspan="5" style="text-align:center; padding:22px; color:var(--text-muted);">No hay eventos 17/18 registrados aún.</td></tr>
+                        }
+                        @foreach (var ev in _eventosFel)
+                        {
+                            var tipoEv = ev.TipoEvento ?? ev.TipoDte ?? "-";
+                            var selloEv = ev.SelloRecepcion ?? ev.SelloRecibido;
+                            <tr>
+                                <td><span class="badge badge-info">@(tipoEv == "17" ? "17 - EOP" : tipoEv == "18" ? "18 - ERET" : tipoEv)</span></td>
+                                <td class="mono" style="font-size:11px;">@(ev.CodigoGeneracion ?? ev.EventId ?? ev.Id ?? "-")</td>
+                                <td>
+                                    <span class="badge @(string.Equals(ev.Estado, "Procesado", StringComparison.OrdinalIgnoreCase) ? "badge-ok" : "badge-danger")">
+                                        @(ev.Estado ?? "-")
+                                    </span>
+                                </td>
+                                <td class="mono" style="font-size:11px; max-width:260px; word-break:break-word;">
+                                    @(!string.IsNullOrWhiteSpace(selloEv) ? selloEv : (ev.MensajeRespuesta ?? "-"))
+                                </td>
+                                <td class="num" style="text-align:right;">@(ev.MontoTotal?.ToString() ?? "-")</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+        </div>
+    </div>
+}
+
 @code {
     private string _preset = "hoy";
     private DateOnly _desde = DateOnly.FromDateTime(DateTime.Today);
@@ -273,6 +429,15 @@
     private VentaDetalleCompletoDto? _detalleSeleccionado;
     private VentaHistorialDto? _ventaAnular;
     private string _motivoAnulacion = "";
+
+    // Modal Eventos DTE 2.0 (EOP 17 / ERET 18)
+    private bool _mostrarEventosModal;
+    private string _tabEventos = "eop";
+    private List<ItemEopRequestDto> _eopItems = new();
+    private EopResultadoDto? _eopResultado;
+    private string _eopError = "";
+    private bool _emitiendoEop;
+    private List<EventoFelItemDto> _eventosFel = new();
 
     protected override async Task OnInitializedAsync()
     {
@@ -322,11 +487,25 @@
             {
                 IdVenta = _detalleSeleccionado.IdVenta,
                 NumComprobante = _detalleSeleccionado.NumComprobante,
+                TipoComprobante = _detalleSeleccionado.TipoComprobante,
+                MetodoPago = _detalleSeleccionado.MetodoPago,
                 Subtotal = _detalleSeleccionado.Subtotal,
                 Impuesto = _detalleSeleccionado.Impuesto,
+                Descuento = _detalleSeleccionado.Descuento,
                 Total = _detalleSeleccionado.Total,
                 MontoPagado = _detalleSeleccionado.MontoPagado,
-                Cambio = _detalleSeleccionado.Cambio
+                Cambio = _detalleSeleccionado.Cambio,
+                DteTipo = _detalleSeleccionado.DteTipo,
+                DteCodigoGeneracion = _detalleSeleccionado.DteCodigoGeneracion,
+                DteNumeroControl = _detalleSeleccionado.DteNumeroControl,
+                DteSelloRecibido = _detalleSeleccionado.DteSelloRecibido,
+                DteEstado = _detalleSeleccionado.DteEstado,
+                DteAmbiente = _detalleSeleccionado.DteAmbiente,
+                DteQrUrl = _detalleSeleccionado.DteQrUrl,
+                FechaHora = _detalleSeleccionado.FechaHora,
+                Emisor = _detalleSeleccionado.Emisor,
+                Receptor = _detalleSeleccionado.Receptor,
+                DocRelacionado = _detalleSeleccionado.DocRelacionado
             };
             var lineas = _detalleSeleccionado.Detalles.Select(d => new CartLineItem
             {
@@ -389,5 +568,66 @@
         _mensaje = msg;
         _ventaAnular = null;
         if (ok) await CargarAsync();
+    }
+
+    private async Task AbrirModalEventosAsync()
+    {
+        var hoySv = ThermalPrintService.ConvertirAHoraElSalvador(null).ToString("yyyy-MM-dd");
+        _tabEventos = "eop";
+        _eopResultado = null;
+        _eopError = "";
+        _eopItems =
+        [
+            new ItemEopRequestDto
+            {
+                TipoDocumento = "02",
+                FechaEmision = hoySv,
+                Cantidad = 1,
+                Descripcion = "Resumen diario de Facturas de Venta Simplificada",
+                DocDel = "00001",
+                DocAl = "00001",
+                PrecioUni = 1.00m
+            }
+        ];
+        _mostrarEventosModal = true;
+        await CargarEventosFelAsync();
+    }
+
+    private void AgregarFilaEop()
+    {
+        var hoySv = ThermalPrintService.ConvertirAHoraElSalvador(null).ToString("yyyy-MM-dd");
+        _eopItems.Add(new ItemEopRequestDto { TipoDocumento = "02", FechaEmision = hoySv, Cantidad = 1, PrecioUni = 1.00m });
+    }
+
+    private async Task CambiarAHistorialEventosAsync()
+    {
+        _tabEventos = "historial";
+        await CargarEventosFelAsync();
+    }
+
+    private async Task CargarEventosFelAsync() => _eventosFel = await Api.ObtenerEventosFelAsync();
+
+    private async Task EmitirEopAsync()
+    {
+        _eopError = "";
+        foreach (var it in _eopItems)
+        {
+            if (string.IsNullOrWhiteSpace(it.Descripcion) || string.IsNullOrWhiteSpace(it.DocDel) || string.IsNullOrWhiteSpace(it.DocAl) || it.Cantidad <= 0 || it.PrecioUni <= 0)
+            {
+                _eopError = "Completa tipo, descripción, rango Del/Al, cantidad y precio unitario en todas las filas.";
+                return;
+            }
+            it.VentaGravada = FinancialRoundingHelper.Round2(it.Cantidad * it.PrecioUni);
+        }
+        _emitiendoEop = true;
+        var (ok, res, err) = await Api.EmitirEopAsync(_eopItems);
+        _emitiendoEop = false;
+        if (!ok || res is null)
+        {
+            _eopError = err;
+            return;
+        }
+        _eopResultado = res;
+        await CargarEventosFelAsync();
     }
 }
