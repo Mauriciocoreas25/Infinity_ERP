@@ -22,6 +22,7 @@ import uuid
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
+from app.core.catalogos_mh import construir_direccion_dte20, validar_correo_dte
 from app.core.config import settings
 from app.core.financial import round2, round4
 from app.models.models import ConfiguracionNegocio, Usuario, Venta
@@ -178,12 +179,20 @@ def construir_payload_fel_emit(db: Session, venta: Venta) -> dict:
     cli = venta.cliente
     doc_digits = _solo_digitos(cli.documento) if cli else ""
     nrc_digits = _solo_digitos(cli.nrc) if cli else ""
-    depto = (cli.cod_departamento if cli and cli.cod_departamento else "14").zfill(2)[:2]
-    muni = (cli.cod_municipio if cli and cli.cod_municipio else "20").zfill(2)[:2]
-    cat_muni_4 = f"{depto}{muni}"
+    direccion_dte = construir_direccion_dte20(
+        cli.cod_departamento if cli else None,
+        cli.cod_municipio if cli else None,
+        cli.direccion if cli else None,
+    )
+
+    correo_ok, correo_valido, correo_err = validar_correo_dte(cli.correo if cli else None)
+    if not correo_ok:
+        if es_contribuyente_dte:
+            raise HTTPException(status_code=400, detail=correo_err or "Correo electrónico del receptor inválido para DTE.")
+        correo_valido = None
 
     # Regla DTE 2.0 (Sec. 3.5): FE (01) < $25,000 sin documento/correo -> receptor = null
-    if dte_tipo == "01" and total_pagar < Decimal("25000.00") and not doc_digits and (not cli or not cli.correo):
+    if dte_tipo == "01" and total_pagar < Decimal("25000.00") and not doc_digits and not correo_valido:
         receptor = None
         receptor_doc = ""
         receptor_nombre = "Consumidor Final"
@@ -207,15 +216,12 @@ def construir_payload_fel_emit(db: Session, venta: Venta) -> dict:
             "tipoDocumento": tipo_doc,
             "numDocumento": doc_digits or None,
             "nombre": receptor_nombre,
-            "direccion": {
-                "catMunicipio": cat_muni_4,
-                "texto": (cli.direccion if cli and cli.direccion else "La Unión, El Salvador"),
-            },
+            "direccion": direccion_dte,
         }
         if cli and cli.telefono:
             receptor["telefono"] = _solo_digitos(cli.telefono)
-        if cli and cli.correo:
-            receptor["correo"] = cli.correo.strip()
+        if correo_valido:
+            receptor["correo"] = correo_valido
         if es_contribuyente_dte:
             receptor["nit"] = doc_digits or None
             receptor["nrc"] = nrc_digits or None
@@ -295,6 +301,30 @@ def construir_url_qr_mh(ambiente: str, codigo_generacion: str | None, fecha_hora
     return f"https://admin.factura.gob.sv/consultaPublica?ambiente={amb}&codGen={codigo_generacion}&fechaEmi={fecha_emi}"
 
 
+def extraer_mensaje_error_dte(resp: dict | None) -> str | None:
+    """Extrae el motivo exacto de error o rechazo MH (observaciones / descripcionMsg / detail)."""
+    if not isinstance(resp, dict):
+        return None
+    partes: list[str] = []
+    for k in ("error", "detail", "descripcionMsg", "message"):
+        v = resp.get(k)
+        if v:
+            partes.append(str(v).strip())
+    obs = resp.get("observaciones")
+    if isinstance(obs, list) and obs:
+        partes.append("; ".join(str(x).strip() for x in obs if str(x).strip()))
+    elif isinstance(obs, str) and obs.strip():
+        partes.append(obs.strip())
+    for nested_key in ("mhResponse", "mh_response", "respuestaMh", "response"):
+        nested = resp.get(nested_key)
+        if isinstance(nested, dict):
+            sub_msg = extraer_mensaje_error_dte(nested)
+            if sub_msg and sub_msg not in partes:
+                partes.append(sub_msg)
+    merged = " | ".join(p for p in partes if p)
+    return merged[:450] if merged else None
+
+
 def obtener_metadatos_impresion_dte(db: Session, venta: Venta) -> dict:
     """Devuelve emisor, receptor, QR oficial MH y detalle de error DTE para representación gráfica estándar."""
     cfg = db.query(ConfiguracionNegocio).filter(ConfiguracionNegocio.id_configuracion == 1).first()
@@ -302,10 +332,8 @@ def obtener_metadatos_impresion_dte(db: Session, venta: Venta) -> dict:
     cli = venta.cliente
 
     dte_error: str | None = None
-    if isinstance(venta.dte_respuesta_json, dict):
-        err_val = venta.dte_respuesta_json.get("error") or venta.dte_respuesta_json.get("detail")
-        if err_val:
-            dte_error = str(err_val)[:300]
+    if venta.dte_estado in ("RECHAZADO", "ERROR_TRANSMISION"):
+        dte_error = extraer_mensaje_error_dte(venta.dte_respuesta_json)
 
     doc_rel = None
     if venta.id_venta_referencia:
@@ -521,6 +549,13 @@ def emitir_dte_fel(db: Session, venta: Venta) -> dict:
 
     venta.dte_fecha_procesamiento = datetime.now()
     venta.dte_respuesta_json = resp
+    if venta.dte_estado == "RECHAZADO":
+        logger.warning(
+            "FEL-SV DTE RECHAZADO venta=%s tipo=%s motivo=%s",
+            venta.id_venta,
+            venta.dte_tipo,
+            extraer_mensaje_error_dte(resp) or str(resp)[:350],
+        )
 
     # Si tenemos dteId, solicitamos los enlaces firmados HMAC (PDF A4 / JSON / Ticket 80mm)
     if venta.dte_id_remoto:

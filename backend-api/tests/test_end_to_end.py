@@ -734,7 +734,12 @@ def run_e2e():
                 sent = json.loads(req.data.decode("utf-8"))
                 raw_inner = json.loads(sent["rawDteJson"])
                 assert sent["tipoDte"] == "03"
-                assert raw_inner["receptor"]["direccion"]["catMunicipio"] == "1420"
+                dir_dte = raw_inner["receptor"]["direccion"]
+                assert dir_dte["departamento"] == "14"
+                assert dir_dte["municipio"] == "20"
+                assert dir_dte["distrito"] == "08"
+                assert dir_dte["distrito"] != dir_dte["municipio"]
+                assert dir_dte["complemento"]
                 assert raw_inner["receptor"]["nrc"] == "1234567"
                 return _FakeHttpResp({
                     "dteId": "dte-uuid-9999",
@@ -807,19 +812,31 @@ def run_e2e():
         assert tk_data["dte_qr_url"] and "admin.factura.gob.sv/consultaPublica" in tk_data["dte_qr_url"]
         assert tk_data["emisor"]["nit"] and tk_data["receptor"]["nombre"] == "Consumidor Final"
 
-        # Cliente con NIT de 14 dígitos enviado erróneamente como tipo_documento_mh="13" -> auto-normalizado a "36"
+        # Correo con typo (@gmai.com) rechazado antes de guardar cliente / emitir DTE
+        r_bad_mail = client.post(
+            "/api/v1/clientes",
+            json={
+                "nombre": "Cliente Typo Correo",
+                "correo": "usuario@gmai.com",
+            },
+            headers=admin_headers,
+        )
+        assert r_bad_mail.status_code == 400 and "gmail.com" in r_bad_mail.text
+
+        # Cliente en San Miguel Centro (12/22) con NIT de 14 dígitos enviado como tipo_documento_mh="13" -> auto-normalizado a "36" y distrito "17"
         r_cli_nit = client.post(
             "/api/v1/clientes",
             json={
-                "nombre": "Constructora La Union S.A.",
+                "nombre": "Constructora San Miguel S.A.",
                 "es_contribuyente": True,
                 "tipo_documento_mh": "13",
                 "documento": "12170410721021",
                 "nrc": "123456-7",
+                "correo": "facturas@constructorasm.sv",
                 "cod_actividad": "41001",
-                "cod_departamento": "14",
-                "cod_municipio": "20",
-                "direccion": "Barrio El Centro, La Unión",
+                "cod_departamento": "12",
+                "cod_municipio": "22",
+                "direccion": "Av. Roosevelt, San Miguel",
             },
             headers=admin_headers,
         )
@@ -844,6 +861,12 @@ def run_e2e():
         assert ccf_raw["receptor"]["tipoDocumento"] == "36"
         assert ccf_raw["receptor"]["nit"] == "12170410721021"
         assert ccf_raw["receptor"]["nrc"] == "1234567"
+        assert ccf_raw["receptor"]["direccion"] == {
+            "departamento": "12",
+            "municipio": "22",
+            "distrito": "17",
+            "complemento": "Av. Roosevelt, San Miguel",
+        }
 
         # Remisión (04) incluye bienTitulo
         r_rem = client.post(

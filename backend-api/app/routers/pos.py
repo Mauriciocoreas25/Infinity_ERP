@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
+from app.core.catalogos_mh import validar_correo_dte
 from app.core.database import get_db, lock_query
 from app.core.financial import desglosar_iva_incluido, round2, round3, round4
 from app.core.security import get_client_ip, get_current_user, is_admin, require_admin
@@ -298,6 +299,9 @@ def _procesar_venta_interna(
                     f"Para emitir Crédito Fiscal (CCF) el cliente '{cli_venta.nombre}' debe tener NIT (14 dígitos o DUI homologado de 9 dígitos) y NRC registrados."
                 ),
             )
+        correo_ok, _, correo_err = validar_correo_dte(cli_venta.correo)
+        if not correo_ok:
+            raise HTTPException(status_code=400, detail=correo_err)
 
     if payload.tipo_comprobante in ("NotaCredito", "NotaDebito"):
         if payload.id_venta_referencia is not None:

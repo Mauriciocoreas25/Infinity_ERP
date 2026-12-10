@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
-from app.core.catalogos_mh import get_desc_actividad, is_valid_depto_muni
+from app.core.catalogos_mh import get_desc_actividad, is_valid_depto_muni, validar_correo_dte
 from app.core.database import get_db, lock_query
 from app.core.financial import round2
 from app.core.security import get_client_ip, get_current_user, is_admin
@@ -87,7 +87,9 @@ def crear_cliente(
     ):
         raise HTTPException(status_code=400, detail="Departamento o municipio inválido (CAT-012/CAT-013).")
 
-    correo_clean = payload.correo.strip().lower() if payload.correo and payload.correo.strip() else None
+    correo_ok, correo_clean, correo_err = validar_correo_dte(payload.correo)
+    if not correo_ok:
+        raise HTTPException(status_code=400, detail=correo_err)
     if correo_clean and db.query(Cliente).filter(Cliente.correo == correo_clean).first():
         raise HTTPException(status_code=409, detail="Ya existe un cliente registrado con ese correo electrónico.")
 
@@ -138,6 +140,74 @@ def crear_cliente(
     db.commit()
     db.refresh(cli)
     return {"id_cliente": cli.id_cliente, "nombre": cli.nombre, "permite_credito": cli.permite_credito}
+
+
+@router.put("/clientes/{id_cliente}")
+def actualizar_cliente(
+    id_cliente: int,
+    payload: ClienteIn,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(get_current_user),
+):
+    cli = lock_query(db.query(Cliente).filter(Cliente.id_cliente == id_cliente, Cliente.estado == True), db).first()
+    if not cli:
+        raise HTTPException(status_code=404, detail="Cliente no encontrado.")
+    if (payload.cod_departamento or payload.cod_municipio) and not is_valid_depto_muni(
+        payload.cod_departamento, payload.cod_municipio
+    ):
+        raise HTTPException(status_code=400, detail="Departamento o municipio inválido (CAT-012/CAT-013).")
+
+    correo_ok, correo_clean, correo_err = validar_correo_dte(payload.correo)
+    if not correo_ok:
+        raise HTTPException(status_code=400, detail=correo_err)
+    if correo_clean:
+        dup = db.query(Cliente).filter(Cliente.correo == correo_clean, Cliente.id_cliente != id_cliente).first()
+        if dup:
+            raise HTTPException(status_code=409, detail="Ya existe otro cliente registrado con ese correo electrónico.")
+
+    doc_digits = "".join(ch for ch in (payload.documento or "") if ch.isdigit())
+    tipo_doc_mh = payload.tipo_documento_mh
+    tipo_doc_leg = payload.tipo_documento
+    if len(doc_digits) == 14:
+        tipo_doc_mh = "36"
+        tipo_doc_leg = "NIT"
+    elif not tipo_doc_mh and doc_digits:
+        tipo_doc_mh = "36" if (payload.tipo_documento == "NIT" or payload.es_contribuyente) else "13"
+
+    desc_act = get_desc_actividad(payload.cod_actividad, payload.desc_actividad)
+    cli.nombre = payload.nombre.strip()
+    cli.nombre_comercial = payload.nombre_comercial.strip() if payload.nombre_comercial else None
+    cli.tipo_documento = tipo_doc_leg
+    cli.tipo_documento_mh = tipo_doc_mh
+    cli.documento = payload.documento.strip() if payload.documento else None
+    cli.nrc = payload.nrc.strip() if payload.nrc else None
+    cli.giro = desc_act
+    cli.cod_actividad = payload.cod_actividad.strip() if payload.cod_actividad else None
+    cli.desc_actividad = desc_act
+    cli.cod_departamento = payload.cod_departamento
+    cli.cod_municipio = payload.cod_municipio
+    cli.es_contribuyente = payload.es_contribuyente
+    cli.telefono = payload.telefono.strip() if payload.telefono else None
+    cli.correo = correo_clean
+    cli.direccion = payload.direccion.strip() if payload.direccion else None
+    if is_admin(user):
+        cli.permite_credito = payload.permite_credito
+        cli.limite_credito = round2(payload.limite_credito) if payload.permite_credito else Decimal("0.00")
+        cli.dias_credito = payload.dias_credito
+
+    registrar_auditoria(
+        db,
+        user,
+        "ACTUALIZAR_CLIENTE",
+        "Cliente",
+        cli.id_cliente,
+        {"nombre": cli.nombre, "es_contribuyente": cli.es_contribuyente},
+        ip_origen=get_client_ip(request),
+    )
+    db.commit()
+    db.refresh(cli)
+    return {"id_cliente": cli.id_cliente, "nombre": cli.nombre, "correo": cli.correo}
 
 
 @router.get("/cxc")
