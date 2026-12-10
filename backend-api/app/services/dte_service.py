@@ -9,10 +9,11 @@ Responsabilidades:
    reenvía correos, gestiona contingencia e invalida DTEs (`POST /api/Invalidation` v3).
 4. Nunca bloquea ni pierde una venta POS si la API FEL externa presenta latencia o caída temporal.
 """
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import json
 import logging
+import os
 import re
 import urllib.error
 import urllib.parse
@@ -49,8 +50,22 @@ MAP_METODO_PAGO_MH: dict[str, str] = {
 }
 
 
+TZ_SV = timezone(timedelta(hours=-6))
+
+
 def _solo_digitos(val: str | None) -> str:
     return re.sub(r"\D+", "", val or "")
+
+
+def _fecha_sv(dt: datetime | None) -> datetime:
+    """Convierte una fecha/hora a America/El_Salvador (UTC-6), incluso en Vercel Serverless (UTC)."""
+    if dt is None:
+        return datetime.now(TZ_SV)
+    if dt.tzinfo is not None:
+        return dt.astimezone(TZ_SV)
+    if os.getenv("VERCEL") == "1":
+        return dt.replace(tzinfo=timezone.utc).astimezone(TZ_SV)
+    return dt.replace(tzinfo=TZ_SV)
 
 
 def _is_valid_fel_base_url(url: str) -> bool:
@@ -183,7 +198,7 @@ def construir_payload_fel_eret(db: Session, venta: Venta) -> dict:
 
     ref_tipo = venta_ref.dte_tipo or MAP_TIPO_COMPROBANTE_DTE.get(venta_ref.tipo_comprobante, "01")
     ref_cod_gen = venta_ref.dte_codigo_generacion or venta_ref.num_comprobante
-    ref_fecha = (venta_ref.fecha_hora or datetime.now()).strftime("%Y-%m-%d")
+    ref_fecha = _fecha_sv(venta_ref.fecha_hora).strftime("%Y-%m-%d")
 
     cli = venta.cliente
     doc_digits = _solo_digitos(cli.documento) if cli else ""
@@ -311,7 +326,7 @@ def construir_payload_fel_emit(db: Session, venta: Venta) -> dict:
         if venta_ref:
             ref_tipo = venta_ref.dte_tipo or MAP_TIPO_COMPROBANTE_DTE.get(venta_ref.tipo_comprobante, "03")
             ref_cod_gen = venta_ref.dte_codigo_generacion or venta_ref.num_comprobante
-            ref_fecha = (venta_ref.fecha_hora or datetime.now()).strftime("%Y-%m-%d")
+            ref_fecha = _fecha_sv(venta_ref.fecha_hora).strftime("%Y-%m-%d")
             doc_relacionado_list = [
                 {
                     "tipoDocumento": ref_tipo,
@@ -367,17 +382,17 @@ def construir_payload_fel_emit(db: Session, venta: Venta) -> dict:
 def construir_url_qr_mh(ambiente: str, codigo_generacion: str | None, fecha_hora: datetime | None) -> str | None:
     if not codigo_generacion:
         return None
-    fecha_emi = (fecha_hora or datetime.now()).strftime("%Y-%m-%d")
+    fecha_emi = _fecha_sv(fecha_hora).strftime("%Y-%m-%d")
     amb = (ambiente or "00").strip()
     return f"https://admin.factura.gob.sv/consultaPublica?ambiente={amb}&codGen={codigo_generacion}&fechaEmi={fecha_emi}"
 
 
 def extraer_mensaje_error_dte(resp: dict | None) -> str | None:
-    """Extrae el motivo exacto de error o rechazo MH (observaciones / descripcionMsg / detail)."""
+    """Extrae el motivo exacto de error o rechazo MH (mensajeRespuesta / observaciones / descripcionMsg / detail)."""
     if not isinstance(resp, dict):
         return None
     partes: list[str] = []
-    for k in ("error", "detail", "descripcionMsg", "message"):
+    for k in ("mensajeRespuesta", "error", "detail", "descripcionMsg", "message"):
         v = resp.get(k)
         if v:
             partes.append(str(v).strip())
@@ -610,7 +625,7 @@ def emitir_dte_fel(db: Session, venta: Venta) -> dict:
         resp = _fel_request("POST", "/api/Dtes/emit", body=payload)
 
     dte_id = str(resp.get("dteId") or resp.get("eventId") or resp.get("id") or resp.get("dte_id") or "").strip() or None
-    sello = str(resp.get("selloRecibido") or resp.get("sello_recibido") or "").strip() or None
+    sello = str(resp.get("selloRecepcion") or resp.get("selloRecibido") or resp.get("sello_recibido") or "").strip() or None
     cod_gen_remoto = str(resp.get("codigoGeneracion") or resp.get("codigo_generacion") or "").strip().upper() or None
     estado_remoto = str(resp.get("estado") or resp.get("status") or "").strip().upper()
 
