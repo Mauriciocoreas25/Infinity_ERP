@@ -905,7 +905,28 @@ def run_e2e():
         nc_raw = json.loads(nc_preview["felEmitPayload"]["rawDteJson"])
         assert nc_raw["documentoRelacionado"][0]["tipoDocumento"] == "03"
         assert nc_raw["cuerpoDocumento"][0]["numeroDocumento"] == nc_raw["documentoRelacionado"][0]["numeroDocumento"]
-        print("[OK] 28. Ticket->DTE01 + QR/Emisor, CCF NIT 14d->36, Remisión 04 bienTitulo, NC 05 documentoRelacionado")
+        # CRUD Clientes completo: PUT actualizar + DELETE soft-delete + protección de Consumidor Final (#1)
+        r_upd_cli = client.put(
+            f"/api/v1/clientes/{cli_nit_id}",
+            json={
+                "nombre": "Constructora San Miguel S.A. de C.V.",
+                "es_contribuyente": True,
+                "tipo_documento_mh": "36",
+                "documento": "12170410721021",
+                "nrc": "123456-7",
+                "correo": "dte@constructorasm.sv",
+                "cod_actividad": "41001",
+                "cod_departamento": "12",
+                "cod_municipio": "22",
+                "direccion": "Av. Roosevelt Sur, San Miguel",
+            },
+            headers=admin_headers,
+        )
+        assert r_upd_cli.status_code == 200 and r_upd_cli.json()["correo"] == "dte@constructorasm.sv"
+        assert client.delete("/api/v1/clientes/1", headers=admin_headers).status_code == 400
+        r_del_cli = client.delete(f"/api/v1/clientes/{cli_nit_id}", headers=admin_headers)
+        assert r_del_cli.status_code == 200, r_del_cli.text
+        print("[OK] 28. Ticket->DTE01 + QR/Emisor, CCF NIT 14d->36, Remisión 04, NC 05 docRel y CRUD Clientes completo")
 
         # 29. A-04: Rate limiting en /auth/login
         rate_limiter.reset()

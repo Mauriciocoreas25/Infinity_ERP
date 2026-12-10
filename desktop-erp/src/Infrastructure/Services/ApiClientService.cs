@@ -639,31 +639,53 @@ public sealed class ApiClientService : IDisposable
         catch { return new(); }
     }
 
+    private static object BuildClientePayload(ClienteDto dto) => new
+    {
+        nombre = dto.Nombre,
+        nombre_comercial = string.IsNullOrWhiteSpace(dto.NombreComercial) ? null : dto.NombreComercial.Trim(),
+        tipo_documento = dto.TipoDocumentoMh == "36" ? "NIT" : (dto.TipoDocumentoMh == "13" ? "DUI" : "ConsumidorFinal"),
+        tipo_documento_mh = string.IsNullOrWhiteSpace(dto.Documento) ? null : (dto.TipoDocumentoMh ?? "13"),
+        documento = string.IsNullOrWhiteSpace(dto.Documento) ? null : dto.Documento.Trim(),
+        nrc = string.IsNullOrWhiteSpace(dto.Nrc) ? null : dto.Nrc.Trim(),
+        cod_actividad = string.IsNullOrWhiteSpace(dto.CodActividad) ? null : dto.CodActividad.Trim(),
+        desc_actividad = string.IsNullOrWhiteSpace(dto.DescActividad) ? null : dto.DescActividad.Trim(),
+        cod_departamento = string.IsNullOrWhiteSpace(dto.CodDepartamento) ? null : dto.CodDepartamento.Trim(),
+        cod_municipio = string.IsNullOrWhiteSpace(dto.CodMunicipio) ? null : dto.CodMunicipio.Trim(),
+        es_contribuyente = dto.EsContribuyente,
+        telefono = string.IsNullOrWhiteSpace(dto.Telefono) ? null : dto.Telefono.Trim(),
+        correo = string.IsNullOrWhiteSpace(dto.Correo) ? null : dto.Correo.Trim(),
+        direccion = string.IsNullOrWhiteSpace(dto.Direccion) ? null : dto.Direccion.Trim(),
+        permite_credito = dto.PermiteCredito,
+        limite_credito = dto.LimiteCredito,
+        dias_credito = dto.DiasCredito
+    };
+
     public async Task<(bool Ok, string Message)> CrearClienteAsync(ClienteDto dto)
     {
         try
         {
-            var resp = await _http.PostAsJsonAsync($"{BaseUrl}/api/v1/clientes", new
-            {
-                nombre = dto.Nombre,
-                nombre_comercial = string.IsNullOrWhiteSpace(dto.NombreComercial) ? null : dto.NombreComercial.Trim(),
-                tipo_documento = dto.TipoDocumentoMh == "36" ? "NIT" : (dto.TipoDocumentoMh == "13" ? "DUI" : "ConsumidorFinal"),
-                tipo_documento_mh = string.IsNullOrWhiteSpace(dto.Documento) ? null : (dto.TipoDocumentoMh ?? "13"),
-                documento = string.IsNullOrWhiteSpace(dto.Documento) ? null : dto.Documento.Trim(),
-                nrc = string.IsNullOrWhiteSpace(dto.Nrc) ? null : dto.Nrc.Trim(),
-                cod_actividad = string.IsNullOrWhiteSpace(dto.CodActividad) ? null : dto.CodActividad.Trim(),
-                desc_actividad = string.IsNullOrWhiteSpace(dto.DescActividad) ? null : dto.DescActividad.Trim(),
-                cod_departamento = string.IsNullOrWhiteSpace(dto.CodDepartamento) ? null : dto.CodDepartamento.Trim(),
-                cod_municipio = string.IsNullOrWhiteSpace(dto.CodMunicipio) ? null : dto.CodMunicipio.Trim(),
-                es_contribuyente = dto.EsContribuyente,
-                telefono = string.IsNullOrWhiteSpace(dto.Telefono) ? null : dto.Telefono.Trim(),
-                correo = string.IsNullOrWhiteSpace(dto.Correo) ? null : dto.Correo.Trim(),
-                direccion = string.IsNullOrWhiteSpace(dto.Direccion) ? null : dto.Direccion.Trim(),
-                permite_credito = dto.PermiteCredito,
-                limite_credito = dto.LimiteCredito,
-                dias_credito = dto.DiasCredito
-            });
+            var resp = await _http.PostAsJsonAsync($"{BaseUrl}/api/v1/clientes", BuildClientePayload(dto));
             return resp.IsSuccessStatusCode ? (true, "Cliente guardado con datos fiscales DTE.") : (false, await ExtractErrorAsync(resp));
+        }
+        catch { return (false, "Sin conexión con el servidor."); }
+    }
+
+    public async Task<(bool Ok, string Message)> ActualizarClienteAsync(int idCliente, ClienteDto dto)
+    {
+        try
+        {
+            var resp = await _http.PutAsJsonAsync($"{BaseUrl}/api/v1/clientes/{idCliente}", BuildClientePayload(dto));
+            return resp.IsSuccessStatusCode ? (true, $"Cliente #{idCliente} actualizado correctamente.") : (false, await ExtractErrorAsync(resp));
+        }
+        catch { return (false, "Sin conexión con el servidor."); }
+    }
+
+    public async Task<(bool Ok, string Message)> EliminarClienteAsync(int idCliente)
+    {
+        try
+        {
+            var resp = await _http.DeleteAsync($"{BaseUrl}/api/v1/clientes/{idCliente}");
+            return resp.IsSuccessStatusCode ? (true, $"Cliente #{idCliente} eliminado correctamente.") : (false, await ExtractErrorAsync(resp));
         }
         catch { return (false, "Sin conexión con el servidor."); }
     }

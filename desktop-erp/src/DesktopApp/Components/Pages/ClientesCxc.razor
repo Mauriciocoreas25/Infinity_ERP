@@ -5,43 +5,54 @@
 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
     <div>
         <h2 style="margin:0; color:var(--text-main);">Clientes (DTE Hacienda) y Cuentas por Cobrar</h2>
-        <span style="font-size:12px; color:var(--text-muted);">Expediente fiscal compatible con Factura Electrónica (01) y CCF (03), cuentas web y saldos CxC</span>
+        <span style="font-size:12px; color:var(--text-muted);">Gestión completa CRUD de clientes (Factura 01 / CCF 03), cuentas web y saldos CxC</span>
     </div>
     <button class="btn" @onclick="CargarAsync">Refrescar</button>
 </div>
 
 @if (!string.IsNullOrWhiteSpace(_mensaje))
 {
-    <div class="badge badge-info" style="width:100%; padding:10px; border-radius:8px; margin-bottom:12px;">@_mensaje</div>
+    <div class="badge @(_mensajeOk ? "badge-ok" : "badge-danger")" style="width:100%; padding:10px; border-radius:8px; margin-bottom:12px; white-space:normal;">
+        @_mensaje
+    </div>
 }
 
-<div style="display:grid; grid-template-columns:1.1fr 1.1fr; gap:16px;">
+<div style="display:grid; grid-template-columns:1.15fr 1fr; gap:16px;">
     <div class="card">
-        <h3 style="margin:0 0 10px;">Nuevo Cliente (Esquema Hacienda SV)</h3>
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+            <h3 style="margin:0;">
+                @(_idClienteEditando.HasValue ? $"Editando Cliente #{_idClienteEditando}" : "Nuevo Cliente (Esquema Hacienda SV)")
+            </h3>
+            @if (_idClienteEditando.HasValue)
+            {
+                <button class="btn" style="padding:4px 10px; font-size:12px;" @onclick="CancelarEdicion">Cancelar Edición</button>
+            }
+        </div>
+
         <div style="display:flex; flex-direction:column; gap:8px; margin-bottom:14px;">
-            <input class="input" @bind="_nuevo.Nombre" placeholder="Nombre Completo o Razón Social *" />
+            <input class="input" @bind="_form.Nombre" placeholder="Nombre Completo o Razón Social *" />
             <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
-                <input class="input" @bind="_nuevo.Correo" placeholder="Correo electrónico (envío DTE)" />
-                <input class="input mono" @bind="_nuevo.Telefono" placeholder="Teléfono" />
+                <input class="input" @bind="_form.Correo" placeholder="Correo electrónico (envío DTE)" />
+                <input class="input mono" @bind="_form.Telefono" placeholder="Teléfono" />
             </div>
             <label style="font-size:13px; font-weight:600;">
-                <input type="checkbox" checked="@_nuevo.EsContribuyente" @onchange="OnContribuyenteChanged" /> Contribuyente IVA (Crédito Fiscal CCF 03)
+                <input type="checkbox" checked="@_form.EsContribuyente" @onchange="OnContribuyenteChanged" /> Contribuyente IVA (Crédito Fiscal CCF 03)
             </label>
             <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px;">
-                <select class="input" @bind="_nuevo.TipoDocumentoMh">
+                <select class="input" @bind="_form.TipoDocumentoMh">
                     @foreach (var td in _mh.TiposDocumento)
                     {
                         <option value="@td.Codigo">@td.Codigo - @td.Nombre</option>
                     }
                 </select>
-                <input class="input mono" @bind="_nuevo.Documento" placeholder="DUI / NIT" />
-                <input class="input mono" @bind="_nuevo.Nrc" placeholder="NRC (si aplica)" />
+                <input class="input mono" @bind="_form.Documento" placeholder="DUI / NIT" />
+                <input class="input mono" @bind="_form.Nrc" placeholder="NRC (si aplica)" />
             </div>
-            @if (_nuevo.EsContribuyente)
+            @if (_form.EsContribuyente)
             {
                 <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
-                    <input class="input" @bind="_nuevo.NombreComercial" placeholder="Nombre Comercial" />
-                    <select class="input" @bind="_nuevo.CodActividad">
+                    <input class="input" @bind="_form.NombreComercial" placeholder="Nombre Comercial" />
+                    <select class="input" @bind="_form.CodActividad">
                         <option value="">-- Actividad Económica (CAT-019) --</option>
                         @foreach (var act in _mh.ActividadesEconomicas)
                         {
@@ -51,63 +62,110 @@
                 </div>
             }
             <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
-                <select class="input" value="@_nuevo.CodDepartamento" @onchange="OnDeptoChanged">
+                <select class="input" value="@_form.CodDepartamento" @onchange="OnDeptoChanged">
                     @foreach (var d in _mh.Departamentos)
                     {
                         <option value="@d.Codigo">@d.Codigo - @d.Nombre</option>
                     }
                 </select>
-                <select class="input" @bind="_nuevo.CodMunicipio">
+                <select class="input" @bind="_form.CodMunicipio">
                     @foreach (var m in MunicipiosActuales)
                     {
                         <option value="@m.Codigo">@m.Codigo - @m.Nombre</option>
                     }
                 </select>
             </div>
-            <input class="input" @bind="_nuevo.Direccion" placeholder="Dirección exacta (complemento CAT-012/013)" />
+            <input class="input" @bind="_form.Direccion" placeholder="Dirección exacta (complemento CAT-012/013)" />
             @if (Api.CurrentUser?.Rol == "Admin")
             {
-                <label style="font-size:13px;"><input type="checkbox" @bind="_nuevo.PermiteCredito" /> Autorizar línea de crédito (CxC)</label>
-                @if (_nuevo.PermiteCredito)
+                <label style="font-size:13px;"><input type="checkbox" @bind="_form.PermiteCredito" /> Autorizar línea de crédito (CxC)</label>
+                @if (_form.PermiteCredito)
                 {
                     <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
-                        <input class="input num" type="number" step="10" @bind="_nuevo.LimiteCredito" placeholder="Límite ($)" />
-                        <input class="input num" type="number" @bind="_nuevo.DiasCredito" placeholder="Días plazo" />
+                        <input class="input num" type="number" step="10" @bind="_form.LimiteCredito" placeholder="Límite ($)" />
+                        <input class="input num" type="number" @bind="_form.DiasCredito" placeholder="Días plazo" />
                     </div>
                 }
             }
-            <button class="btn btn-primary" @onclick="GuardarClienteAsync">Guardar Cliente</button>
+            <div style="display:flex; gap:8px;">
+                <button class="btn btn-primary" style="flex:1;" @onclick="GuardarClienteAsync">
+                    @(_idClienteEditando.HasValue ? "Guardar Cambios del Cliente" : "Guardar Cliente")
+                </button>
+                @if (_idClienteEditando.HasValue)
+                {
+                    <button class="btn" @onclick="CancelarEdicion">Cancelar</button>
+                }
+            </div>
         </div>
 
-        <table class="table">
-            <thead><tr><th>Nombre</th><th>Doc / Fiscal</th><th>Crédito</th></tr></thead>
-            <tbody>
-                @foreach (var c in _clientes)
-                {
+        <input class="input"
+               style="margin-bottom:8px;"
+               placeholder="Buscar cliente por nombre, NIT, DUI, NRC o correo..."
+               @bind="_filtroClientes"
+               @bind:event="oninput" />
+
+        <div style="max-height:420px; overflow-y:auto;">
+            <table class="table">
+                <thead>
                     <tr>
-                        <td>
-                            <div style="font-weight:600;">@c.Nombre</div>
-                            <div style="font-size:11px; color:var(--text-muted);">@(c.Correo ?? c.Telefono ?? "-")</div>
-                        </td>
-                        <td class="mono" style="font-size:12px;">
-                            @(c.Documento ?? "-")
-                            @if (c.EsContribuyente) { <span class="badge badge-warn" style="margin-left:4px;">CCF</span> }
-                            @if (c.TieneCuentaWeb) { <span class="badge badge-info" style="margin-left:4px;">Web</span> }
-                        </td>
-                        <td>
-                            @if (c.PermiteCredito)
-                            {
-                                <span class="badge badge-ok">Hasta $@c.LimiteCredito.ToString("0.00")</span>
-                            }
-                            else
-                            {
-                                <span class="badge badge-info">Contado</span>
-                            }
-                        </td>
+                        <th>Nombre</th>
+                        <th>Doc / Fiscal</th>
+                        <th>Crédito</th>
+                        <th style="width:128px; text-align:right;">Acciones</th>
                     </tr>
-                }
-            </tbody>
-        </table>
+                </thead>
+                <tbody>
+                    @foreach (var c in ClientesFiltrados)
+                    {
+                        <tr style="@(_idClienteEditando == c.IdCliente ? "background:var(--header-bg);" : "")">
+                            <td>
+                                <div style="font-weight:600;">@c.Nombre</div>
+                                <div style="font-size:11px; color:var(--text-muted);">@(c.Correo ?? c.Telefono ?? "-")</div>
+                            </td>
+                            <td class="mono" style="font-size:12px;">
+                                @(c.Documento ?? "-")
+                                @if (!string.IsNullOrWhiteSpace(c.Nrc))
+                                {
+                                    <div style="font-size:10px; color:var(--text-muted);">NRC: @c.Nrc</div>
+                                }
+                                @if (c.EsContribuyente) { <span class="badge badge-warn" style="margin-left:2px;">CCF</span> }
+                                @if (c.TieneCuentaWeb) { <span class="badge badge-info" style="margin-left:2px;">Web</span> }
+                            </td>
+                            <td>
+                                @if (c.PermiteCredito)
+                                {
+                                    <span class="badge badge-ok">$@c.LimiteCredito.ToString("0.00")</span>
+                                }
+                                else
+                                {
+                                    <span class="badge badge-info">Contado</span>
+                                }
+                            </td>
+                            <td style="text-align:right; white-space:nowrap;">
+                                <button class="btn" style="padding:3px 7px; font-size:11px;" title="Editar cliente" @onclick="() => IniciarEdicion(c)">
+                                    <i class="bi bi-pencil-square"></i> Editar
+                                </button>
+                                @if (Api.CurrentUser?.Rol == "Admin" && c.IdCliente != 1)
+                                {
+                                    @if (_idConfirmarEliminar == c.IdCliente)
+                                    {
+                                        <button class="btn btn-danger" style="padding:3px 7px; font-size:11px; margin-left:4px;" @onclick="() => ConfirmarEliminarAsync(c.IdCliente)">
+                                            Confirmar
+                                        </button>
+                                    }
+                                    else
+                                    {
+                                        <button class="btn" style="padding:3px 7px; font-size:11px; margin-left:4px; color:var(--danger-text);" title="Eliminar cliente" @onclick="() => _idConfirmarEliminar = c.IdCliente">
+                                            <i class="bi bi-trash"></i>
+                                        </button>
+                                    }
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
     </div>
 
     <div class="card">
@@ -144,11 +202,30 @@
     private List<ClienteDto> _clientes = new();
     private List<CxcResumenDto> _cxc = new();
     private CatalogosMhDto _mh = new();
-    private ClienteDto _nuevo = new();
+    private ClienteDto _form = new();
+    private int? _idClienteEditando;
+    private int? _idConfirmarEliminar;
+    private string _filtroClientes = "";
     private string _mensaje = "";
+    private bool _mensajeOk = true;
 
     private List<CatalogoMhItemDto> MunicipiosActuales =>
-        _mh.Municipios.TryGetValue(_nuevo.CodDepartamento ?? "14", out var list) ? list : new();
+        _mh.Municipios.TryGetValue(_form.CodDepartamento ?? "14", out var list) ? list : new();
+
+    private IEnumerable<ClienteDto> ClientesFiltrados
+    {
+        get
+        {
+            if (string.IsNullOrWhiteSpace(_filtroClientes))
+                return _clientes;
+            var q = _filtroClientes.Trim();
+            return _clientes.Where(c =>
+                c.Nombre.Contains(q, StringComparison.OrdinalIgnoreCase)
+                || (!string.IsNullOrWhiteSpace(c.Documento) && c.Documento.Contains(q, StringComparison.OrdinalIgnoreCase))
+                || (!string.IsNullOrWhiteSpace(c.Nrc) && c.Nrc.Contains(q, StringComparison.OrdinalIgnoreCase))
+                || (!string.IsNullOrWhiteSpace(c.Correo) && c.Correo.Contains(q, StringComparison.OrdinalIgnoreCase)));
+        }
+    }
 
     protected override async Task OnInitializedAsync()
     {
@@ -159,18 +236,53 @@
 
     private void OnDeptoChanged(ChangeEventArgs e)
     {
-        _nuevo.CodDepartamento = e.Value?.ToString() ?? "14";
-        _nuevo.CodMunicipio = MunicipiosActuales.FirstOrDefault()?.Codigo ?? "";
+        _form.CodDepartamento = e.Value?.ToString() ?? "14";
+        _form.CodMunicipio = MunicipiosActuales.FirstOrDefault()?.Codigo ?? "";
     }
 
     private void OnContribuyenteChanged(ChangeEventArgs e)
     {
-        _nuevo.EsContribuyente = e.Value is bool b && b;
-        if (_nuevo.EsContribuyente && _nuevo.TipoDocumentoMh == "13")
+        _form.EsContribuyente = e.Value is bool b && b;
+        if (_form.EsContribuyente && _form.TipoDocumentoMh == "13")
         {
-            _nuevo.TipoDocumentoMh = "36";
-            _nuevo.TipoDocumento = "NIT";
+            _form.TipoDocumentoMh = "36";
+            _form.TipoDocumento = "NIT";
         }
+    }
+
+    private void IniciarEdicion(ClienteDto c)
+    {
+        _idClienteEditando = c.IdCliente;
+        _idConfirmarEliminar = null;
+        _form = new ClienteDto
+        {
+            IdCliente = c.IdCliente,
+            Nombre = c.Nombre,
+            NombreComercial = c.NombreComercial,
+            TipoDocumento = c.TipoDocumento,
+            TipoDocumentoMh = string.IsNullOrWhiteSpace(c.TipoDocumentoMh) ? (c.EsContribuyente ? "36" : "13") : c.TipoDocumentoMh,
+            Documento = c.Documento,
+            Nrc = c.Nrc,
+            CodActividad = c.CodActividad,
+            DescActividad = c.DescActividad,
+            CodDepartamento = string.IsNullOrWhiteSpace(c.CodDepartamento) ? "14" : c.CodDepartamento,
+            CodMunicipio = string.IsNullOrWhiteSpace(c.CodMunicipio) ? "20" : c.CodMunicipio,
+            EsContribuyente = c.EsContribuyente,
+            Telefono = c.Telefono,
+            Correo = c.Correo,
+            Direccion = c.Direccion,
+            PermiteCredito = c.PermiteCredito,
+            LimiteCredito = c.LimiteCredito,
+            DiasCredito = c.DiasCredito
+        };
+        _mensaje = "";
+    }
+
+    private void CancelarEdicion()
+    {
+        _idClienteEditando = null;
+        _idConfirmarEliminar = null;
+        _form = new ClienteDto();
     }
 
     private async Task CargarAsync()
@@ -181,15 +293,36 @@
 
     private async Task GuardarClienteAsync()
     {
-        if (string.IsNullOrWhiteSpace(_nuevo.Nombre)) return;
-        var (ok, msg) = await Api.CrearClienteAsync(_nuevo);
+        if (string.IsNullOrWhiteSpace(_form.Nombre)) return;
+        var (ok, msg) = _idClienteEditando.HasValue
+            ? await Api.ActualizarClienteAsync(_idClienteEditando.Value, _form)
+            : await Api.CrearClienteAsync(_form);
+        _mensajeOk = ok;
         _mensaje = msg;
-        if (ok) { _nuevo = new(); await CargarAsync(); }
+        if (ok)
+        {
+            CancelarEdicion();
+            await CargarAsync();
+        }
+    }
+
+    private async Task ConfirmarEliminarAsync(int idCliente)
+    {
+        var (ok, msg) = await Api.EliminarClienteAsync(idCliente);
+        _mensajeOk = ok;
+        _mensaje = msg;
+        _idConfirmarEliminar = null;
+        if (ok)
+        {
+            if (_idClienteEditando == idCliente) CancelarEdicion();
+            await CargarAsync();
+        }
     }
 
     private async Task AbonarTotalAsync(CxcResumenDto cx)
     {
         var (ok, msg) = await Api.RegistrarAbonoCxcAsync(cx.IdCxc, cx.SaldoPendiente, "Efectivo");
+        _mensajeOk = ok;
         _mensaje = msg;
         if (ok) await CargarAsync();
     }

@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from app.core.catalogos_mh import get_desc_actividad, is_valid_depto_muni, validar_correo_dte
 from app.core.database import get_db, lock_query
 from app.core.financial import round2
-from app.core.security import get_client_ip, get_current_user, is_admin
+from app.core.security import get_client_ip, get_current_user, is_admin, require_admin
 from app.models.models import AbonoCxc, Cliente, CorteCaja, CuentaPorCobrar, Usuario
 from app.services.audit_service import registrar_auditoria
 
@@ -208,6 +208,48 @@ def actualizar_cliente(
     db.commit()
     db.refresh(cli)
     return {"id_cliente": cli.id_cliente, "nombre": cli.nombre, "correo": cli.correo}
+
+
+@router.delete("/clientes/{id_cliente}")
+def eliminar_cliente(
+    id_cliente: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    admin: Usuario = Depends(require_admin),
+):
+    if id_cliente == 1:
+        raise HTTPException(status_code=400, detail="No se puede eliminar el cliente genérico 'Consumidor Final'.")
+    cli = lock_query(db.query(Cliente).filter(Cliente.id_cliente == id_cliente, Cliente.estado == True), db).first()
+    if not cli:
+        raise HTTPException(status_code=404, detail="Cliente no encontrado.")
+
+    deuda_activa = (
+        db.query(CuentaPorCobrar)
+        .filter(
+            CuentaPorCobrar.id_cliente == id_cliente,
+            CuentaPorCobrar.estado.in_(["Pendiente", "Parcial"]),
+            CuentaPorCobrar.saldo_pendiente > Decimal("0.00"),
+        )
+        .first()
+    )
+    if deuda_activa:
+        raise HTTPException(
+            status_code=409,
+            detail="No se puede eliminar un cliente que mantiene saldo pendiente en Cuentas por Cobrar (CxC).",
+        )
+
+    cli.estado = False
+    registrar_auditoria(
+        db,
+        admin,
+        "ELIMINAR_CLIENTE",
+        "Cliente",
+        cli.id_cliente,
+        {"nombre": cli.nombre, "documento": cli.documento},
+        ip_origen=get_client_ip(request),
+    )
+    db.commit()
+    return {"message": f"Cliente '{cli.nombre}' desactivado correctamente.", "id_cliente": cli.id_cliente}
 
 
 @router.get("/cxc")
