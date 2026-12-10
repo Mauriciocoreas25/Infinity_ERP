@@ -928,19 +928,28 @@ def run_e2e():
         assert r_del_cli.status_code == 200, r_del_cli.text
         print("[OK] 28. Ticket->DTE01 + QR/Emisor, CCF NIT 14d->36, Remisión 04, NC 05 docRel y CRUD Clientes completo")
 
-        # 29. Devolución sobre Ticket (01) -> ERET (18) automático en POST /api/Events/eret + Margen preservado en Compras + CRUD Productos/Proveedores
+        # 29. Devolución sobre Ticket (01) sellado -> ERET (18) automático en POST /api/Events/eret (receptor null si CF sin doc) + Margen preservado + CRUD Productos/Proveedores
         eret_called = {"hit": False}
 
         def _fake_eret_urlopen(req, timeout=20):
+            if "/api/Dtes/emit" in req.full_url:
+                return _FakeHttpResp({
+                    "dteId": "dte-tk-0101",
+                    "selloRecepcion": "2026SELLOTICKET0101",
+                    "estado": "Procesado",
+                })
             if "/api/Events/eret" in req.full_url:
                 eret_called["hit"] = True
                 body = json.loads(req.data.decode("utf-8"))
                 assert body["documentosRelacionados"][0]["tipoDocumento"] == "01"
                 assert body["documentosRelacionados"][0]["codigoGeneracion"] == tk_data["dte_codigo_generacion"]
+                # Consumidor Final sin documento -> tipoDocumento: None, numDocumento: None (NUNCA "37" / "000000000")
+                assert body["documentoReceptor"]["tipoDocumento"] is None
+                assert body["documentoReceptor"]["numDocumento"] is None
                 assert len(body["items"]) == 1
                 return _FakeHttpResp({
                     "eventId": "eret-uuid-1818",
-                    "selloRecibido": "2026SELLOERET1818",
+                    "selloRecepcion": "2026SELLOERET1818",
                     "estado": "PROCESADO",
                 })
             return _FakeHttpResp({"pdfUrl": "/public/dte/ERET?format=pdf"})
@@ -957,6 +966,24 @@ def run_e2e():
         app_settings.FEL_API_KEY = "fel-test-api-key"
         try:
             with patch("urllib.request.urlopen", side_effect=_fake_eret_urlopen):
+                # Intentar devolver un Ticket que aún NO está PROCESADO en Hacienda -> bloqueado (400)
+                r_eret_unsealed = client.post(
+                    "/api/v1/ventas",
+                    json={
+                        "tipo_comprobante": "NotaCredito",
+                        "id_cliente": 1,
+                        "id_venta_referencia": tk_data["id_venta"],
+                        "metodo_pago": "Efectivo",
+                        "items": [{"id_producto": prod["id_producto"], "presentacion": "Detalle", "cantidad_vendida": "1"}],
+                    },
+                    headers=admin_headers,
+                )
+                assert r_eret_unsealed.status_code == 400
+
+                # Sellamos primero el Ticket en FEL-SV (con selloRecepcion) y luego emitimos el ERET (18)
+                r_seal_tk = client.post(f"/api/v1/fel/ventas/{tk_data['id_venta']}/emitir", headers=admin_headers)
+                assert r_seal_tk.status_code == 200 and r_seal_tk.json()["dte_sello_recibido"] == "2026SELLOTICKET0101"
+
                 r_eret = client.post(
                     "/api/v1/ventas",
                     json={

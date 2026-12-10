@@ -124,6 +124,29 @@ public sealed class ThermalPrintService
         _ => fallbackTitulo.ToUpperInvariant(),
     };
 
+    public static DateTime ConvertirAHoraElSalvador(DateTime? fechaHora)
+    {
+        TimeZoneInfo tzSv;
+        try
+        {
+            tzSv = TimeZoneInfo.FindSystemTimeZoneById("Central America Standard Time");
+        }
+        catch
+        {
+            tzSv = TimeZoneInfo.CreateCustomTimeZone("SV", TimeSpan.FromHours(-6), "El Salvador", "El Salvador");
+        }
+
+        if (!fechaHora.HasValue)
+            return TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, tzSv);
+
+        var dt = fechaHora.Value;
+        if (dt.Kind == DateTimeKind.Utc)
+            return TimeZoneInfo.ConvertTimeFromUtc(dt, tzSv);
+        if (dt.Kind == DateTimeKind.Local)
+            return TimeZoneInfo.ConvertTime(dt, tzSv);
+        return dt;
+    }
+
     public static string ConstruirUrlConsultaMh(VentaCreadaDto venta)
     {
         if (!string.IsNullOrWhiteSpace(venta.DteQrUrl))
@@ -131,7 +154,7 @@ public sealed class ThermalPrintService
         if (string.IsNullOrWhiteSpace(venta.DteCodigoGeneracion))
             return string.Empty;
         var amb = string.IsNullOrWhiteSpace(venta.DteAmbiente) ? "00" : venta.DteAmbiente.Trim();
-        var fecha = (venta.FechaHora ?? DateTime.Now).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var fecha = ConvertirAHoraElSalvador(venta.FechaHora).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         return $"https://admin.factura.gob.sv/consultaPublica?ambiente={amb}&codGen={venta.DteCodigoGeneracion.Trim()}&fechaEmi={fecha}";
     }
 

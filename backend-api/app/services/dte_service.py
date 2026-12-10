@@ -182,10 +182,23 @@ def preparar_dte_venta(db: Session, venta: Venta) -> None:
     venta.dte_estado = "PENDIENTE_TRANSMISION"
 
 
+def _es_uuid_valido(val: str | None) -> bool:
+    if not val:
+        return False
+    try:
+        uuid.UUID(str(val).strip())
+        return True
+    except ValueError:
+        return False
+
+
 def construir_payload_fel_eret(db: Session, venta: Venta) -> dict:
     """
     Construye el payload exacto para `POST /api/Events/eret` (Evento de Retorno 18, v1 - fe-eret-v1.json)
     según MANUAL_INTEGRACION_POS.md Sec. 4.2.
+    - `documentoReceptor` debe coincidir exactamente con el receptor de la Factura (01) original:
+      si fue Consumidor Final sin documento -> `tipoDocumento: null`, `numDocumento: null` (nunca inventar "37"/"000000000").
+    - `fechaEmision` siempre en zona horaria El Salvador (UTC-6).
     """
     if not venta.id_venta_referencia:
         raise HTTPException(
@@ -200,22 +213,27 @@ def construir_payload_fel_eret(db: Session, venta: Venta) -> dict:
     ref_cod_gen = venta_ref.dte_codigo_generacion or venta_ref.num_comprobante
     ref_fecha = _fecha_sv(venta_ref.fecha_hora).strftime("%Y-%m-%d")
 
-    cli = venta.cliente
-    doc_digits = _solo_digitos(cli.documento) if cli else ""
-    if len(doc_digits) == 14:
+    # Usar exactamente el mismo receptor con el que se emitió la Factura (01) original
+    cli_ref = venta_ref.cliente or venta.cliente
+    doc_digits = _solo_digitos(cli_ref.documento) if cli_ref else ""
+    if not doc_digits:
+        tipo_doc = None
+        num_doc = None
+    elif len(doc_digits) == 14:
         tipo_doc = "36"
+        num_doc = doc_digits
     elif len(doc_digits) == 9:
-        tipo_doc = cli.tipo_documento_mh if (cli and cli.tipo_documento_mh in ("13", "36")) else "13"
-    elif doc_digits:
-        tipo_doc = cli.tipo_documento_mh if (cli and cli.tipo_documento_mh in ("02", "03", "37")) else "37"
+        tipo_doc = cli_ref.tipo_documento_mh if (cli_ref and cli_ref.tipo_documento_mh in ("13", "36")) else "13"
+        num_doc = doc_digits
     else:
-        tipo_doc = "37"
+        tipo_doc = cli_ref.tipo_documento_mh if (cli_ref and cli_ref.tipo_documento_mh in ("02", "03", "37")) else "37"
+        num_doc = doc_digits
 
-    correo_ok, correo_valido, _ = validar_correo_dte(cli.correo if cli else None)
+    correo_ok, correo_valido, _ = validar_correo_dte(cli_ref.correo if cli_ref else None)
     receptor_obj: dict = {
         "tipoDocumento": tipo_doc,
-        "numDocumento": doc_digits or "000000000",
-        "nombre": cli.nombre if cli else "Consumidor Final",
+        "numDocumento": num_doc,
+        "nombre": cli_ref.nombre if cli_ref else "Consumidor Final",
     }
     if correo_ok and correo_valido:
         receptor_obj["correo"] = correo_valido
@@ -330,7 +348,7 @@ def construir_payload_fel_emit(db: Session, venta: Venta) -> dict:
             doc_relacionado_list = [
                 {
                     "tipoDocumento": ref_tipo,
-                    "tipoGeneracion": 2 if venta_ref.dte_codigo_generacion else 1,
+                    "tipoGeneracion": 2 if _es_uuid_valido(ref_cod_gen) else 1,
                     "numeroDocumento": ref_cod_gen,
                     "fechaEmision": ref_fecha,
                 }

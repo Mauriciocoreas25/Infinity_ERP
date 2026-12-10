@@ -99,14 +99,14 @@
                     }
                     else if (_tipoDocActivo.Codigo is "NotaCredito" or "NotaDebito")
                     {
-                        <select class="input" style="min-width:210px; max-width:280px; padding:4px 6px; font-size:11px; font-weight:700;"
+                        <select class="input" style="min-width:230px; max-width:310px; padding:4px 6px; font-size:11px; font-weight:700;"
                                 value="@(_idVentaReferencia?.ToString() ?? "")"
                                 @onchange="OnVentaReferenciaChanged"
-                                title="Documento DTE original relacionado (requerido por MH)">
-                            <option value="">-- Seleccionar DTE original * --</option>
-                            @foreach (var vr in _ventasReferencia)
+                                title="Solo documentos transmitidos y sellados en Hacienda">
+                            <option value="">@(VentasReferenciaFiltradas.Any() ? "-- Seleccionar DTE sellado * --" : "-- Sin DTE sellados en MH --")</option>
+                            @foreach (var vr in VentasReferenciaFiltradas)
                             {
-                                <option value="@vr.IdVenta">@vr.NumComprobante · @vr.Cliente ($@vr.Total.ToString("0.00"))</option>
+                                <option value="@vr.IdVenta">[DTE-@vr.DteTipo] @vr.NumComprobante · @vr.Cliente ($@vr.Total.ToString("0.00"))</option>
                             }
                         </select>
                         @if (_tipoDocActivo.Codigo == "NotaCredito" && _idVentaReferencia.HasValue)
@@ -437,12 +437,12 @@
                     @if (_tipoDocActivo.Codigo is "NotaCredito" or "NotaDebito")
                     {
                         <div>
-                            <label style="font-size:12px; font-weight:700;">Documento DTE Original Relacionado (Obligatorio MH) *</label>
+                            <label style="font-size:12px; font-weight:700;">Documento DTE Original Sellado en Hacienda *</label>
                             <select class="input" value="@(_idVentaReferencia?.ToString() ?? "")" @onchange="OnVentaReferenciaChanged">
-                                <option value="">-- Seleccionar venta original --</option>
-                                @foreach (var vr in _ventasReferencia)
+                                <option value="">@(VentasReferenciaFiltradas.Any() ? "-- Seleccionar DTE sellado --" : "-- Sin DTE sellados en MH --")</option>
+                                @foreach (var vr in VentasReferenciaFiltradas)
                                 {
-                                    <option value="@vr.IdVenta">@vr.NumComprobante · @vr.Cliente · $@vr.Total.ToString("0.00")</option>
+                                    <option value="@vr.IdVenta">[DTE-@vr.DteTipo] @vr.NumComprobante · @vr.Cliente · $@vr.Total.ToString("0.00")</option>
                                 }
                             </select>
                         </div>
@@ -985,13 +985,23 @@
             _idClienteSeleccionado = _clientes[0].IdCliente;
     }
 
+    private IEnumerable<VentaHistorialDto> VentasReferenciaFiltradas =>
+        _tipoDocActivo.Codigo == "NotaDebito"
+            ? _ventasReferencia.Where(v => v.DteTipo == "03")
+            : _ventasReferencia.Where(v => v.DteTipo is "01" or "03");
+
     private async Task CargarVentasReferenciaAsync()
     {
         var recientes = await Api.ObtenerHistorialVentasAsync(estado: "Completada");
+        // Solo DTE efectivamente transmitidos y sellados en Hacienda (PROCESADO)
         _ventasReferencia = recientes
-            .Where(v => v.TipoComprobante is "CCF" or "Factura" or "Ticket" && !string.IsNullOrWhiteSpace(v.DteTipo))
+            .Where(v =>
+                string.Equals(v.DteEstado, "PROCESADO", StringComparison.OrdinalIgnoreCase)
+                && v.DteTipo is "01" or "03")
             .Take(50)
             .ToList();
+        if (_idVentaReferencia.HasValue && !VentasReferenciaFiltradas.Any(v => v.IdVenta == _idVentaReferencia.Value))
+            _idVentaReferencia = null;
     }
 
     private void OnVentaReferenciaChanged(ChangeEventArgs e)
@@ -1089,8 +1099,9 @@
     {
         _tipoDocActivo = doc;
         _alerta = "";
-        if (doc.Codigo is "NotaCredito" or "NotaDebito" && _ventasReferencia.Count == 0)
+        if (doc.Codigo is "NotaCredito" or "NotaDebito")
         {
+            _idVentaReferencia = null;
             _ = InvokeAsync(async () =>
             {
                 await CargarVentasReferenciaAsync();

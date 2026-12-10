@@ -307,11 +307,25 @@ def _procesar_venta_interna(
         if payload.id_venta_referencia is not None:
             v_ref = db.query(Venta).filter(Venta.id_venta == payload.id_venta_referencia).first()
             if not v_ref:
-                raise HTTPException(status_code=404, detail="La venta de referencia seleccionada para NC/ND no existe.")
+                raise HTTPException(status_code=404, detail="La venta de referencia seleccionada para NC/ND/ERET no existe.")
+            if fel_esta_configurado():
+                if v_ref.dte_estado != "PROCESADO" or not v_ref.dte_codigo_generacion:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=(
+                            f"El documento original '{v_ref.num_comprobante}' no está transmitido/sellado en Hacienda "
+                            f"(estado: {v_ref.dte_estado}). Selecciona un DTE procesado con sello de recepción."
+                        ),
+                    )
+                if payload.tipo_comprobante == "NotaDebito" and v_ref.dte_tipo != "03":
+                    raise HTTPException(
+                        status_code=400,
+                        detail="La Nota de Débito (06) solo puede referenciar un Comprobante de Crédito Fiscal (CCF 03) sellado en Hacienda.",
+                    )
         elif fel_esta_configurado():
             raise HTTPException(
                 status_code=400,
-                detail="Hacienda DTE 2.0 exige seleccionar el documento original de referencia para emitir Nota de Crédito o Débito.",
+                detail="Hacienda DTE 2.0 exige seleccionar un documento original transmitido y sellado en Hacienda.",
             )
 
     corte = (
