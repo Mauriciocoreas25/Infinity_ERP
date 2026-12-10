@@ -15,6 +15,7 @@ from app.core.financial import round3
 from app.core.security import get_client_ip, get_current_user, is_admin, require_admin
 from app.models.models import Categoria, KardexInventario, Marca, Producto, UnidadMedida, Usuario
 from app.schemas.schemas import (
+    CambiarEstadoIn,
     CategoriaOut,
     MarcaOut,
     ProductoCreate,
@@ -81,6 +82,7 @@ def map_producto(p: Producto, include_cost: bool = True) -> ProductoOut:
         imagen_principal_url=p.imagen_principal_url,
         es_destacado=p.es_destacado,
         visible_web=p.visible_web,
+        estado=p.estado,
     )
 
 
@@ -171,10 +173,14 @@ def listar_productos(
     id_categoria: int | None = None,
     stock_bajo: bool = False,
     destacados: bool = False,
+    incluir_inactivos: bool = False,
     db: Session = Depends(get_db),
     user: Usuario = Depends(get_current_user),
 ):
-    query = db.query(Producto).filter(Producto.estado == True)
+    show_cost = is_admin(user)
+    query = db.query(Producto)
+    if not (incluir_inactivos and show_cost):
+        query = query.filter(Producto.estado == True)
     if q:
         like_term = f"%{q.strip()}%"
         query = query.filter(
@@ -191,8 +197,7 @@ def listar_productos(
     if stock_bajo:
         query = query.filter((Producto.stock_actual - Producto.stock_reservado_web) <= Producto.stock_minimo)
 
-    items = query.order_by(Producto.nombre).limit(300).all()
-    show_cost = is_admin(user)
+    items = query.order_by(Producto.estado.desc(), Producto.nombre).limit(300).all()
     return [map_producto(p, include_cost=show_cost) for p in items]
 
 
@@ -294,7 +299,7 @@ def actualizar_producto(
     db: Session = Depends(get_db),
     admin: Usuario = Depends(require_admin),
 ):
-    prod = db.query(Producto).filter(Producto.id_producto == id_producto, Producto.estado == True).first()
+    prod = db.query(Producto).filter(Producto.id_producto == id_producto).first()
     if not prod:
         raise HTTPException(status_code=404, detail="Producto no encontrado.")
 
@@ -323,6 +328,33 @@ def actualizar_producto(
         "Producto",
         prod.id_producto,
         {"sku": prod.sku_interno, "precio_detalle": str(prod.precio_detalle)},
+        ip_origen=get_client_ip(request),
+    )
+    db.commit()
+    db.refresh(prod)
+    return map_producto(prod, include_cost=True)
+
+
+@router.patch("/productos/{id_producto}/estado", response_model=ProductoOut)
+def cambiar_estado_producto(
+    id_producto: int,
+    payload: CambiarEstadoIn,
+    request: Request,
+    db: Session = Depends(get_db),
+    admin: Usuario = Depends(require_admin),
+):
+    """Desactiva o reactiva un producto sin eliminarlo físicamente (preserva integridad de Kardex y DTEs)."""
+    prod = db.query(Producto).filter(Producto.id_producto == id_producto).first()
+    if not prod:
+        raise HTTPException(status_code=404, detail="Producto no encontrado.")
+    prod.estado = payload.estado
+    registrar_auditoria(
+        db,
+        admin,
+        "REACTIVAR_PRODUCTO" if payload.estado else "DESACTIVAR_PRODUCTO",
+        "Producto",
+        prod.id_producto,
+        {"sku": prod.sku_interno, "nombre": prod.nombre, "estado": payload.estado},
         ip_origen=get_client_ip(request),
     )
     db.commit()

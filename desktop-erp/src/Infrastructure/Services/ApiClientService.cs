@@ -169,11 +169,11 @@ public sealed class ApiClientService : IDisposable
         }
     }
 
-    public async Task<List<ProductoDto>> BuscarProductosAsync(string? q = null, bool stockBajo = false)
+    public async Task<List<ProductoDto>> BuscarProductosAsync(string? q = null, bool stockBajo = false, bool incluirInactivos = false)
     {
         try
         {
-            var query = $"{BaseUrl}/api/v1/productos?stock_bajo={stockBajo.ToString().ToLowerInvariant()}";
+            var query = $"{BaseUrl}/api/v1/productos?stock_bajo={stockBajo.ToString().ToLowerInvariant()}&incluir_inactivos={incluirInactivos.ToString().ToLowerInvariant()}";
             if (!string.IsNullOrWhiteSpace(q)) query += $"&q={Uri.EscapeDataString(q)}";
             var resp = await _http.GetAsync(query);
             if (resp.StatusCode == HttpStatusCode.Unauthorized) { ClearSessionLocal(); return new(); }
@@ -480,25 +480,96 @@ public sealed class ApiClientService : IDisposable
     }
 
     // === COMPRAS & CXP ===
-    public async Task<List<ProveedorDto>> ObtenerProveedoresAsync()
+    public async Task<List<ProveedorDto>> ObtenerProveedoresAsync(bool incluirInactivos = false)
     {
-        try { return await _http.GetFromJsonAsync<List<ProveedorDto>>($"{BaseUrl}/api/v1/proveedores") ?? new(); }
+        try { return await _http.GetFromJsonAsync<List<ProveedorDto>>($"{BaseUrl}/api/v1/proveedores?incluir_inactivos={incluirInactivos.ToString().ToLowerInvariant()}") ?? new(); }
         catch { return new(); }
     }
 
-    public async Task<(bool Ok, string Message)> RegistrarCompraAsync(CrearCompraRequestDto dto)
+    public async Task<(bool Ok, string Message)> CrearProveedorAsync(ProveedorDto dto)
+    {
+        try
+        {
+            var resp = await _http.PostAsJsonAsync($"{BaseUrl}/api/v1/proveedores", new
+            {
+                nombre = dto.Nombre.Trim(),
+                nit = string.IsNullOrWhiteSpace(dto.Nit) ? null : dto.Nit.Trim(),
+                nrc = string.IsNullOrWhiteSpace(dto.Nrc) ? null : dto.Nrc.Trim(),
+                contacto_nombre = string.IsNullOrWhiteSpace(dto.ContactoNombre) ? null : dto.ContactoNombre.Trim(),
+                telefono = string.IsNullOrWhiteSpace(dto.Telefono) ? null : dto.Telefono.Trim(),
+                correo = string.IsNullOrWhiteSpace(dto.Correo) ? null : dto.Correo.Trim(),
+                direccion = string.IsNullOrWhiteSpace(dto.Direccion) ? null : dto.Direccion.Trim(),
+                dias_credito = dto.DiasCredito
+            });
+            return resp.IsSuccessStatusCode ? (true, "Proveedor creado correctamente.") : (false, await ExtractErrorAsync(resp));
+        }
+        catch { return (false, "Sin conexión con el servidor."); }
+    }
+
+    public async Task<(bool Ok, string Message)> ActualizarProveedorAsync(int idProveedor, ProveedorDto dto)
+    {
+        try
+        {
+            var resp = await _http.PutAsJsonAsync($"{BaseUrl}/api/v1/proveedores/{idProveedor}", new
+            {
+                nombre = dto.Nombre.Trim(),
+                nit = string.IsNullOrWhiteSpace(dto.Nit) ? null : dto.Nit.Trim(),
+                nrc = string.IsNullOrWhiteSpace(dto.Nrc) ? null : dto.Nrc.Trim(),
+                contacto_nombre = string.IsNullOrWhiteSpace(dto.ContactoNombre) ? null : dto.ContactoNombre.Trim(),
+                telefono = string.IsNullOrWhiteSpace(dto.Telefono) ? null : dto.Telefono.Trim(),
+                correo = string.IsNullOrWhiteSpace(dto.Correo) ? null : dto.Correo.Trim(),
+                direccion = string.IsNullOrWhiteSpace(dto.Direccion) ? null : dto.Direccion.Trim(),
+                dias_credito = dto.DiasCredito
+            });
+            return resp.IsSuccessStatusCode ? (true, $"Proveedor #{idProveedor} actualizado.") : (false, await ExtractErrorAsync(resp));
+        }
+        catch { return (false, "Sin conexión con el servidor."); }
+    }
+
+    public async Task<(bool Ok, string Message)> CambiarEstadoProveedorAsync(int idProveedor, bool estado)
+    {
+        try
+        {
+            var resp = await _http.PatchAsJsonAsync($"{BaseUrl}/api/v1/proveedores/{idProveedor}/estado", new { estado });
+            return resp.IsSuccessStatusCode
+                ? (true, estado ? "Proveedor reactivado." : "Proveedor desactivado.")
+                : (false, await ExtractErrorAsync(resp));
+        }
+        catch { return (false, "Sin conexión con el servidor."); }
+    }
+
+    public async Task<(bool Ok, string Message)> CambiarEstadoProductoAsync(int idProducto, bool estado)
+    {
+        try
+        {
+            var resp = await _http.PatchAsJsonAsync($"{BaseUrl}/api/v1/productos/{idProducto}/estado", new { estado });
+            return resp.IsSuccessStatusCode
+                ? (true, estado ? "Producto reactivado y disponible en catálogo/POS." : "Producto desactivado (preservado en historial y Kardex).")
+                : (false, await ExtractErrorAsync(resp));
+        }
+        catch { return (false, "Sin conexión con el servidor."); }
+    }
+
+    public async Task<(bool Ok, string Message, int AlertasPrecio)> RegistrarCompraDetalladaAsync(CrearCompraRequestDto dto)
     {
         try
         {
             var resp = await _http.PostAsJsonAsync($"{BaseUrl}/api/v1/compras", dto);
-            if (!resp.IsSuccessStatusCode) return (false, await ExtractErrorAsync(resp));
+            if (!resp.IsSuccessStatusCode) return (false, await ExtractErrorAsync(resp), 0);
             var doc = await resp.Content.ReadFromJsonAsync<JsonElement>();
             var alertas = doc.TryGetProperty("alertas_cambio_precio", out var a) ? a.GetInt32() : 0;
-            return (true, alertas > 0
-                ? $"Compra registrada. Se generaron {alertas} alerta(s) en Cambios de Precio."
-                : "Compra registrada e inventario actualizado.");
+            var msg = alertas > 0
+                ? $"Compra registrada. Se enviaron {alertas} producto(s) a Cambios de Precio para autorización (manteniendo margen actual)."
+                : "Compra registrada e inventario actualizado sin variación de costos.";
+            return (true, msg, alertas);
         }
-        catch { return (false, "Sin conexión con el servidor."); }
+        catch { return (false, "Sin conexión con el servidor.", 0); }
+    }
+
+    public async Task<(bool Ok, string Message)> RegistrarCompraAsync(CrearCompraRequestDto dto)
+    {
+        var (ok, msg, _) = await RegistrarCompraDetalladaAsync(dto);
+        return (ok, msg);
     }
 
     public async Task<List<CxpResumenDto>> ObtenerCxpAsync()

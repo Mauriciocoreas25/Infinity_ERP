@@ -117,6 +117,11 @@ class ProductoOut(BaseModel):
     imagen_principal_url: str | None
     es_destacado: bool
     visible_web: bool
+    estado: bool = True
+
+
+class CambiarEstadoIn(StrictInModel):
+    estado: bool
 
 
 class ProductoWebOut(BaseModel):

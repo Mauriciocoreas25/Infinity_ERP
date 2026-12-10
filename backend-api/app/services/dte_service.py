@@ -140,6 +140,9 @@ def preparar_dte_venta(db: Session, venta: Venta) -> None:
     """
     Asigna identificadores oficiales DTE 2.0 (codigoGeneracion y numeroControl)
     justo después de `db.flush()` (cuando ya existe `venta.id_venta`).
+    Regla DTE 2.0:
+    - Devolución (NotaCredito) sobre FE (01), FEX (11) o FSE (14) -> Evento de Retorno ERET ("18", numeroControl=None).
+    - Devolución (NotaCredito) sobre CCF (03) -> Nota de Crédito ("05", DTE-05-...).
     """
     dte_tipo = MAP_TIPO_COMPROBANTE_DTE.get(venta.tipo_comprobante)
     if not dte_tipo:
@@ -147,14 +150,82 @@ def preparar_dte_venta(db: Session, venta: Venta) -> None:
         venta.dte_estado = "NO_APLICA"
         return
 
+    if venta.tipo_comprobante == "NotaCredito" and venta.id_venta_referencia:
+        venta_ref = db.query(Venta).filter(Venta.id_venta == venta.id_venta_referencia).first()
+        if venta_ref:
+            ref_tipo = venta_ref.dte_tipo or MAP_TIPO_COMPROBANTE_DTE.get(venta_ref.tipo_comprobante, "01")
+            if ref_tipo in ("01", "11", "14"):
+                dte_tipo = "18"  # Evento de Retorno (ERET v1 - fe-eret-v1.json)
+
     cfg = db.query(ConfiguracionNegocio).filter(ConfiguracionNegocio.id_configuracion == 1).first()
     estab = (cfg.cod_establecimiento_mh if cfg and cfg.cod_establecimiento_mh else "M001")[:4].upper().ljust(4, "0")
     pv = (cfg.cod_punto_venta_mh if cfg and cfg.cod_punto_venta_mh else "P001")[:4].upper().ljust(4, "0")
 
     venta.dte_tipo = dte_tipo
     venta.dte_codigo_generacion = str(uuid.uuid4()).upper()
-    venta.dte_numero_control = f"DTE-{dte_tipo}-{estab}{pv}-{venta.id_venta:015d}"
+    venta.dte_numero_control = None if dte_tipo == "18" else f"DTE-{dte_tipo}-{estab}{pv}-{venta.id_venta:015d}"
     venta.dte_estado = "PENDIENTE_TRANSMISION"
+
+
+def construir_payload_fel_eret(db: Session, venta: Venta) -> dict:
+    """
+    Construye el payload exacto para `POST /api/Events/eret` (Evento de Retorno 18, v1 - fe-eret-v1.json)
+    según MANUAL_INTEGRACION_POS.md Sec. 4.2.
+    """
+    if not venta.id_venta_referencia:
+        raise HTTPException(
+            status_code=400,
+            detail="El Evento de Retorno (ERET 18) requiere seleccionar la Factura/Ticket (01) original.",
+        )
+    venta_ref = db.query(Venta).filter(Venta.id_venta == venta.id_venta_referencia).first()
+    if not venta_ref:
+        raise HTTPException(status_code=404, detail="La venta original referenciada para ERET no existe.")
+
+    ref_tipo = venta_ref.dte_tipo or MAP_TIPO_COMPROBANTE_DTE.get(venta_ref.tipo_comprobante, "01")
+    ref_cod_gen = venta_ref.dte_codigo_generacion or venta_ref.num_comprobante
+    ref_fecha = (venta_ref.fecha_hora or datetime.now()).strftime("%Y-%m-%d")
+
+    cli = venta.cliente
+    doc_digits = _solo_digitos(cli.documento) if cli else ""
+    if len(doc_digits) == 14:
+        tipo_doc = "36"
+    elif len(doc_digits) == 9:
+        tipo_doc = cli.tipo_documento_mh if (cli and cli.tipo_documento_mh in ("13", "36")) else "13"
+    elif doc_digits:
+        tipo_doc = cli.tipo_documento_mh if (cli and cli.tipo_documento_mh in ("02", "03", "37")) else "37"
+    else:
+        tipo_doc = "37"
+
+    correo_ok, correo_valido, _ = validar_correo_dte(cli.correo if cli else None)
+    receptor_obj: dict = {
+        "tipoDocumento": tipo_doc,
+        "numDocumento": doc_digits or "000000000",
+        "nombre": cli.nombre if cli else "Consumidor Final",
+    }
+    if correo_ok and correo_valido:
+        receptor_obj["correo"] = correo_valido
+
+    items = [
+        {
+            "tipoItem": 1,
+            "descripcion": f"Devolución {d.producto.nombre if d.producto else 'Artículo'} ({d.presentacion})",
+            "cantidad": float(d.cantidad_vendida),
+            "precioUni": float(round4(Decimal(d.precio_unitario))),
+        }
+        for d in venta.detalles
+    ]
+
+    return {
+        "documentosRelacionados": [
+            {
+                "tipoDocumento": ref_tipo,
+                "codigoGeneracion": ref_cod_gen,
+                "fechaEmision": ref_fecha,
+            }
+        ],
+        "documentoReceptor": receptor_obj,
+        "items": items,
+    }
 
 
 def construir_payload_fel_emit(db: Session, venta: Venta) -> dict:
@@ -470,7 +541,7 @@ def construir_json_dte(db: Session, venta: Venta) -> dict:
         }
 
     total_pagar = round2(Decimal(venta.total))
-    fel_payload = construir_payload_fel_emit(db, venta)
+    fel_payload = construir_payload_fel_eret(db, venta) if dte_tipo == "18" else construir_payload_fel_emit(db, venta)
     resumen = {
         "totalGravada": float(round2(Decimal(venta.subtotal) if es_ccf else total_pagar)),
         "tributos": (
@@ -520,23 +591,35 @@ def obtener_enlaces_publicos_dte(db: Session, venta: Venta) -> dict:
 
 
 def emitir_dte_fel(db: Session, venta: Venta) -> dict:
-    """Ejecuta `POST /api/Dtes/emit` contra FEL-SV v2.1, actualiza la venta y obtiene enlaces públicos."""
+    """
+    Ejecuta transmisión oficial contra FEL-SV v2.1:
+    - ERET (`18`): `POST /api/Events/eret` (Evento de Retorno para FE 01 / FEX 11 / FSE 14).
+    - DTEs (`01`, `03`, `04`, `05`, `06`): `POST /api/Dtes/emit`.
+    Actualiza la venta y obtiene enlaces públicos firmados HMAC.
+    """
     if not venta.dte_tipo:
         preparar_dte_venta(db, venta)
     if not venta.dte_tipo:
         raise HTTPException(status_code=400, detail=f"El tipo '{venta.tipo_comprobante}' no genera DTE fiscal.")
 
-    payload = construir_payload_fel_emit(db, venta)
-    resp = _fel_request("POST", "/api/Dtes/emit", body=payload)
+    if venta.dte_tipo == "18":
+        payload = construir_payload_fel_eret(db, venta)
+        resp = _fel_request("POST", "/api/Events/eret", body=payload)
+    else:
+        payload = construir_payload_fel_emit(db, venta)
+        resp = _fel_request("POST", "/api/Dtes/emit", body=payload)
 
-    dte_id = str(resp.get("dteId") or resp.get("id") or resp.get("dte_id") or "").strip() or None
+    dte_id = str(resp.get("dteId") or resp.get("eventId") or resp.get("id") or resp.get("dte_id") or "").strip() or None
     sello = str(resp.get("selloRecibido") or resp.get("sello_recibido") or "").strip() or None
+    cod_gen_remoto = str(resp.get("codigoGeneracion") or resp.get("codigo_generacion") or "").strip().upper() or None
     estado_remoto = str(resp.get("estado") or resp.get("status") or "").strip().upper()
 
     if dte_id:
         venta.dte_id_remoto = dte_id
     if sello:
         venta.dte_sello_recibido = sello
+    if cod_gen_remoto and len(cod_gen_remoto) == 36:
+        venta.dte_codigo_generacion = cod_gen_remoto
 
     if estado_remoto in ("PROCESADO", "PROCESSED", "ACEPTADO", "APROBADO") or sello:
         venta.dte_estado = "PROCESADO"

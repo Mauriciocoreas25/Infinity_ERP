@@ -62,6 +62,7 @@ public sealed class ProductoDto
     [JsonPropertyName("imagen_principal_url")] public string? ImagenPrincipalUrl { get; set; }
     [JsonPropertyName("es_destacado")] public bool EsDestacado { get; set; }
     [JsonPropertyName("visible_web")] public bool VisibleWeb { get; set; }
+    [JsonPropertyName("estado")] public bool Estado { get; set; } = true;
 
     public bool SoportaModoCaja => CantidadPorEmpaque.HasValue && CantidadPorEmpaque.Value > 1;
     public decimal PrecioCajaEfectivo =>
@@ -266,8 +267,14 @@ public sealed class ProveedorDto
 {
     [JsonPropertyName("id_proveedor")] public int IdProveedor { get; set; }
     [JsonPropertyName("nombre")] public string Nombre { get; set; } = string.Empty;
+    [JsonPropertyName("nit")] public string? Nit { get; set; }
+    [JsonPropertyName("nrc")] public string? Nrc { get; set; }
+    [JsonPropertyName("contacto_nombre")] public string? ContactoNombre { get; set; }
     [JsonPropertyName("telefono")] public string? Telefono { get; set; }
+    [JsonPropertyName("correo")] public string? Correo { get; set; }
+    [JsonPropertyName("direccion")] public string? Direccion { get; set; }
     [JsonPropertyName("dias_credito")] public int DiasCredito { get; set; }
+    [JsonPropertyName("estado")] public bool Estado { get; set; } = true;
 }
 
 public sealed class DetalleCompraItemDto

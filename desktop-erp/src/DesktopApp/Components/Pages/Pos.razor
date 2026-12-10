@@ -109,6 +109,14 @@
                                 <option value="@vr.IdVenta">@vr.NumComprobante · @vr.Cliente ($@vr.Total.ToString("0.00"))</option>
                             }
                         </select>
+                        @if (_tipoDocActivo.Codigo == "NotaCredito" && _idVentaReferencia.HasValue)
+                        {
+                            var refSel = _ventasReferencia.FirstOrDefault(v => v.IdVenta == _idVentaReferencia.Value);
+                            bool esEret = refSel is not null && (refSel.DteTipo == "01" || refSel.TipoComprobante is "Ticket" or "Factura" or "Anticipo");
+                            <span class="badge @(esEret ? "badge-ok" : "badge-info")" style="font-size:11px;">
+                                @(esEret ? "Enviará ERET (Evento de Retorno 18)" : "Enviará Nota de Crédito (DTE-05)")
+                            </span>
+                        }
                     }
                 </div>
                 <span class="mono" style="font-size:11px; color:var(--text-muted); white-space:nowrap;">Cajero: @Api.CurrentUser?.NombreCompleto</span>
@@ -280,7 +288,7 @@
                 <span class="kbd-chip">Ctrl+R</span>
             </button>
             <button class="rail-btn" @onclick="ActivarDevolucion">
-                <span><i class="bi bi-arrow-return-left" style="margin-right:6px; color:var(--brand-blue);"></i>Devoluciones (NC)</span>
+                <span><i class="bi bi-arrow-return-left" style="margin-right:6px; color:var(--brand-blue);"></i>Devolución (ERET/NC)</span>
                 <span class="kbd-chip">Ctrl+D</span>
             </button>
             <button class="rail-btn" @onclick="ReimprimirUltimo">
@@ -889,7 +897,7 @@
         new("F1", "Ticket",      "Ticket",        "TICKET / VENTA SIMPLE"),
         new("F2", "Factura",     "CF",            "FACTURA CONSUMIDOR FINAL"),
         new("F3", "CCF",         "CCF",           "COMPROBANTE CRÉDITO FISCAL"),
-        new("F4", "NotaCredito", "N. Crédito",    "NOTA DE CRÉDITO (DEVOLUCIÓN)"),
+        new("F4", "NotaCredito", "Devol./NC",     "DEVOLUCIÓN (ERET 18 / NC 05)"),
         new("F5", "NotaDebito",  "N. Débito",     "NOTA DE DÉBITO"),
         new("F6", "Remision",    "Remisión",      "NOTA DE REMISIÓN"),
         new("F7", "Cotizacion",  "Cotización",    "COTIZACIÓN DE MATERIALES"),
@@ -1567,7 +1575,7 @@
     {
         SeleccionarDocumento(_tiposDocumento.First(d => d.Codigo == "NotaCredito"));
         _alertaOk = true;
-        _alerta = "Modo Devolución (Nota de Crédito F4) activado: selecciona el DTE original y los artículos a devolver.";
+        _alerta = "Modo Devolución activado: selecciona el DTE original (Factura/Ticket 01 -> Evento de Retorno ERET 18; CCF 03 -> Nota de Crédito 05).";
     }
 
     private void AbrirModalRetiro() { _retiroMonto = 0; _retiroMotivo = ""; _mostrarRetiro = true; }

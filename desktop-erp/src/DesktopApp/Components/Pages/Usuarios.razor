@@ -76,7 +76,7 @@
                 </div>
                 <div>
                     <label style="font-size:12px; font-weight:700;">@(_editId.HasValue ? "Nueva Contraseña (dejar vacío para mantener)" : "Contraseña *")</label>
-                    <input class="input" type="password" @bind="_clave" placeholder="Mínimo 4 caracteres" />
+                    <input class="input" type="password" @bind="_clave" placeholder="Mín. 10 caracteres (Mayús, minús, número, símbolo)" />
                 </div>
                 @if (_editId.HasValue)
                 {

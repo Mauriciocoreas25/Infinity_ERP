@@ -8,8 +8,14 @@
         <h2 style="margin:0; color:var(--text-main);">Catálogo Maestro, SKU y Viñetas</h2>
         <span style="font-size:12px; color:var(--text-muted);">Generación automática de códigos internos y etiquetas Code 39</span>
     </div>
-    <div style="display:flex; gap:8px;">
+    <div style="display:flex; gap:8px; align-items:center;">
         <input class="input" style="width:240px;" placeholder="Filtrar por SKU o nombre..." @bind="_filtro" @bind:event="oninput" />
+        @if (Api.CurrentUser?.Rol == "Admin")
+        {
+            <label style="font-size:12px; display:flex; align-items:center; gap:4px; white-space:nowrap;">
+                <input type="checkbox" checked="@_mostrarInactivos" @onchange="OnMostrarInactivosChanged" /> Ver inactivos
+            </label>
+        }
         <button class="btn" @onclick="CargarAsync">Buscar</button>
         @if (Api.CurrentUser?.Rol == "Admin")
         {
@@ -43,10 +49,11 @@
         <tbody>
             @foreach (var p in _productos)
             {
-                <tr>
+                <tr style="@(!p.Estado ? "opacity:0.62; background:#FEF2F2;" : "")">
                     <td class="mono">@p.SkuInterno</td>
                     <td>
                         <div style="font-weight:600; color:var(--text-main);">@p.Nombre</div>
+                        @if (!p.Estado) { <span class="badge badge-danger">Inactivo</span> }
                         @if (p.EsDestacado) { <span class="badge badge-info">Destacado Web</span> }
                     </td>
                     <td>@p.CategoriaNombre</td>
@@ -61,11 +68,17 @@
                             @p.StockDisponible.ToString("0.###") @p.UnidadBaseAbrev
                         </span>
                     </td>
-                    <td style="display:flex; gap:6px;">
+                    <td style="display:flex; gap:6px; flex-wrap:wrap;">
                         <button class="btn" style="padding:4px 8px; font-size:12px;" @onclick="() => AbrirVineta(p)">Viñeta</button>
                         @if (Api.CurrentUser?.Rol == "Admin")
                         {
                             <button class="btn" style="padding:4px 8px; font-size:12px;" @onclick="() => AbrirModalEditar(p)">Editar</button>
+                            <button class="btn @(p.Estado ? "btn-danger" : "btn-primary")"
+                                    style="padding:4px 8px; font-size:12px;"
+                                    title="@(p.Estado ? "Desactivar producto (no se elimina del historial)" : "Reactivar producto")"
+                                    @onclick="() => ToggleEstadoProductoAsync(p)">
+                                @(p.Estado ? "Desactivar" : "Reactivar")
+                            </button>
                         }
                     </td>
                 </tr>
@@ -215,6 +228,7 @@
 
 @code {
     private string _filtro = "";
+    private bool _mostrarInactivos;
     private string _alerta = "";
     private List<ProductoDto> _productos = new();
     private List<CategoriaDto> _categorias = new();
@@ -238,7 +252,20 @@
         await CargarAsync();
     }
 
-    private async Task CargarAsync() => _productos = await Api.BuscarProductosAsync(_filtro);
+    private async Task CargarAsync() => _productos = await Api.BuscarProductosAsync(_filtro, stockBajo: false, incluirInactivos: _mostrarInactivos);
+
+    private async Task OnMostrarInactivosChanged(ChangeEventArgs e)
+    {
+        _mostrarInactivos = e.Value is bool b && b;
+        await CargarAsync();
+    }
+
+    private async Task ToggleEstadoProductoAsync(ProductoDto p)
+    {
+        var (ok, msg) = await Api.CambiarEstadoProductoAsync(p.IdProducto, !p.Estado);
+        _alerta = msg;
+        if (ok) await CargarAsync();
+    }
 
     private async Task AbrirModalNuevo()
     {

@@ -19,23 +19,40 @@ from app.models.models import (
     Proveedor,
     Usuario,
 )
-from app.schemas.schemas import CrearCompraRequest, PagoProveedorIn, ProveedorCreate, ResolverCambioPrecioIn
+from app.schemas.schemas import (
+    CambiarEstadoIn,
+    CrearCompraRequest,
+    PagoProveedorIn,
+    ProveedorCreate,
+    ResolverCambioPrecioIn,
+)
 from app.services.audit_service import registrar_auditoria
 
 router = APIRouter(prefix="/api/v1", tags=["Compras, Proveedores, CxP y Cambios de Precio"])
 
 
 @router.get("/proveedores")
-def listar_proveedores(db: Session = Depends(get_db), _: Usuario = Depends(get_current_user)):
-    rows = db.query(Proveedor).filter(Proveedor.estado == True).order_by(Proveedor.nombre).all()
+def listar_proveedores(
+    incluir_inactivos: bool = False,
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(get_current_user),
+):
+    q = db.query(Proveedor)
+    if not incluir_inactivos:
+        q = q.filter(Proveedor.estado == True)
+    rows = q.order_by(Proveedor.estado.desc(), Proveedor.nombre).all()
     return [
         {
             "id_proveedor": p.id_proveedor,
             "nombre": p.nombre,
             "nit": p.nit,
+            "nrc": p.nrc,
             "contacto_nombre": p.contacto_nombre,
             "telefono": p.telefono,
+            "correo": p.correo,
+            "direccion": p.direccion,
             "dias_credito": p.dias_credito,
+            "estado": p.estado,
         }
         for p in rows
     ]
@@ -57,6 +74,52 @@ def crear_proveedor(
     db.commit()
     db.refresh(prov)
     return {"id_proveedor": prov.id_proveedor, "nombre": prov.nombre}
+
+
+@router.put("/proveedores/{id_proveedor}")
+def actualizar_proveedor(
+    id_proveedor: int,
+    payload: ProveedorCreate,
+    request: Request,
+    db: Session = Depends(get_db),
+    admin: Usuario = Depends(require_admin),
+):
+    prov = lock_query(db.query(Proveedor).filter(Proveedor.id_proveedor == id_proveedor), db).first()
+    if not prov:
+        raise HTTPException(status_code=404, detail="Proveedor no encontrado.")
+    for field, val in payload.model_dump().items():
+        setattr(prov, field, val.strip() if isinstance(val, str) else val)
+    registrar_auditoria(
+        db, admin, "ACTUALIZAR_PROVEEDOR", "Proveedor", prov.id_proveedor, {"nombre": prov.nombre}, ip_origen=get_client_ip(request)
+    )
+    db.commit()
+    db.refresh(prov)
+    return {"id_proveedor": prov.id_proveedor, "nombre": prov.nombre}
+
+
+@router.patch("/proveedores/{id_proveedor}/estado")
+def cambiar_estado_proveedor(
+    id_proveedor: int,
+    payload: CambiarEstadoIn,
+    request: Request,
+    db: Session = Depends(get_db),
+    admin: Usuario = Depends(require_admin),
+):
+    prov = lock_query(db.query(Proveedor).filter(Proveedor.id_proveedor == id_proveedor), db).first()
+    if not prov:
+        raise HTTPException(status_code=404, detail="Proveedor no encontrado.")
+    prov.estado = payload.estado
+    registrar_auditoria(
+        db,
+        admin,
+        "REACTIVAR_PROVEEDOR" if payload.estado else "DESACTIVAR_PROVEEDOR",
+        "Proveedor",
+        prov.id_proveedor,
+        {"nombre": prov.nombre, "estado": payload.estado},
+        ip_origen=get_client_ip(request),
+    )
+    db.commit()
+    return {"id_proveedor": prov.id_proveedor, "estado": prov.estado}
 
 
 @router.post("/compras", status_code=201)
@@ -155,7 +218,24 @@ def registrar_compra(
         )
 
         if abs(costo_base - costo_ant) >= Decimal("0.0001"):
-            sugerido = round2(costo_base * (Decimal("1") + (margen_default / Decimal("100"))))
+            # Preserva exactamente el margen actual del producto (precio_detalle / costo_anterior).
+            # Solo usa margen_default si el producto no tenía costo previo (> 0).
+            precio_det_ant = Decimal(prod.precio_detalle)
+            if costo_ant > Decimal("0.0000") and precio_det_ant > Decimal("0.0000"):
+                factor_margen = precio_det_ant / costo_ant
+                sugerido = round2(costo_base * factor_margen)
+                margen_pct = round2((factor_margen - Decimal("1")) * Decimal("100"))
+                motivo_cp = (
+                    f"Variación de costo en factura #{compra.numero_factura} "
+                    f"(mantiene margen actual del artículo: {margen_pct}%)"
+                )
+            else:
+                sugerido = round2(costo_base * (Decimal("1") + (margen_default / Decimal("100"))))
+                motivo_cp = (
+                    f"Nuevo costo en factura #{compra.numero_factura} "
+                    f"(margen base configurado: {margen_default}%)"
+                )
+
             db.add(
                 CambioPrecio(
                     id_producto=prod.id_producto,
@@ -167,7 +247,7 @@ def registrar_compra(
                     precio_detalle_sugerido=sugerido,
                     precio_caja_anterior=prod.precio_caja,
                     estado="Pendiente",
-                    motivo=f"Variación detectada en factura #{compra.numero_factura}",
+                    motivo=motivo_cp,
                 )
             )
             alertas_precio += 1

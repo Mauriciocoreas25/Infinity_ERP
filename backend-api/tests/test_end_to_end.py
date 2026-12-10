@@ -928,7 +928,119 @@ def run_e2e():
         assert r_del_cli.status_code == 200, r_del_cli.text
         print("[OK] 28. Ticket->DTE01 + QR/Emisor, CCF NIT 14d->36, Remisión 04, NC 05 docRel y CRUD Clientes completo")
 
-        # 29. A-04: Rate limiting en /auth/login
+        # 29. Devolución sobre Ticket (01) -> ERET (18) automático en POST /api/Events/eret + Margen preservado en Compras + CRUD Productos/Proveedores
+        eret_called = {"hit": False}
+
+        def _fake_eret_urlopen(req, timeout=20):
+            if "/api/Events/eret" in req.full_url:
+                eret_called["hit"] = True
+                body = json.loads(req.data.decode("utf-8"))
+                assert body["documentosRelacionados"][0]["tipoDocumento"] == "01"
+                assert body["documentosRelacionados"][0]["codigoGeneracion"] == tk_data["dte_codigo_generacion"]
+                assert len(body["items"]) == 1
+                return _FakeHttpResp({
+                    "eventId": "eret-uuid-1818",
+                    "selloRecibido": "2026SELLOERET1818",
+                    "estado": "PROCESADO",
+                })
+            return _FakeHttpResp({"pdfUrl": "/public/dte/ERET?format=pdf"})
+
+        prev_fe, prev_fu, prev_ft, prev_fk = (
+            app_settings.FEL_ENABLED,
+            app_settings.FEL_API_BASE_URL,
+            app_settings.FEL_TENANT_ID,
+            app_settings.FEL_API_KEY,
+        )
+        app_settings.FEL_ENABLED = True
+        app_settings.FEL_API_BASE_URL = "https://fel-sv-demo.vercel.app"
+        app_settings.FEL_TENANT_ID = "11111111-2222-3333-4444-555555555555"
+        app_settings.FEL_API_KEY = "fel-test-api-key"
+        try:
+            with patch("urllib.request.urlopen", side_effect=_fake_eret_urlopen):
+                r_eret = client.post(
+                    "/api/v1/ventas",
+                    json={
+                        "tipo_comprobante": "NotaCredito",
+                        "id_cliente": 1,
+                        "id_venta_referencia": tk_data["id_venta"],
+                        "metodo_pago": "Efectivo",
+                        "items": [{"id_producto": prod["id_producto"], "presentacion": "Detalle", "cantidad_vendida": "1"}],
+                    },
+                    headers=admin_headers,
+                )
+                assert r_eret.status_code == 201, r_eret.text
+                eret_data = r_eret.json()
+                assert eret_called["hit"] is True
+                assert eret_data["dte_tipo"] == "18"
+                assert eret_data["dte_numero_control"] is None
+                assert eret_data["dte_estado"] == "PROCESADO"
+                assert eret_data["dte_sello_recibido"] == "2026SELLOERET1818"
+        finally:
+            app_settings.FEL_ENABLED = prev_fe
+            app_settings.FEL_API_BASE_URL = prev_fu
+            app_settings.FEL_TENANT_ID = prev_ft
+            app_settings.FEL_API_KEY = prev_fk
+
+        # Compra con variación de costo preserva el margen actual del artículo (ej. costo $10 -> venta $15 = 50% margen; nuevo costo $12 -> sugerido $18)
+        r_p_mg = client.post(
+            "/api/v1/productos",
+            json={
+                "nombre": "Taladro Prueba Margen 50%",
+                "id_categoria": 1,
+                "id_unidad_base": 1,
+                "precio_compra": "10.00",
+                "precio_detalle": "15.00",
+                "stock_actual": "5",
+            },
+            headers=admin_headers,
+        )
+        assert r_p_mg.status_code == 201, r_p_mg.text
+        p_mg_id = r_p_mg.json()["id_producto"]
+
+        r_comp_mg = client.post(
+            "/api/v1/compras",
+            json={
+                "id_proveedor": provs[0]["id_proveedor"],
+                "numero_factura": "CCF-MARGEN-001",
+                "tipo_documento": "CCF",
+                "condicion_pago": "Contado",
+                "items": [{"id_producto": p_mg_id, "presentacion": "Base", "cantidad_ingresada": "2", "costo_unitario": "12.00"}],
+            },
+            headers=admin_headers,
+        )
+        assert r_comp_mg.status_code == 201 and r_comp_mg.json()["alertas_cambio_precio"] == 1
+        cps_pend = client.get("/api/v1/cambios-precio?estado=Pendiente", headers=admin_headers).json()
+        cp_mg = [c for c in cps_pend if c["id_producto"] == p_mg_id][0]
+        assert float(cp_mg["precio_detalle_sugerido"]) == 18.00, f"Debía mantener margen 50% ($18.00), obtuvo {cp_mg}"
+
+        # Productos: desactivar y reactivar (sin borrado físico)
+        r_off = client.patch(f"/api/v1/productos/{p_mg_id}/estado", json={"estado": False}, headers=admin_headers)
+        assert r_off.status_code == 200 and r_off.json()["estado"] is False
+        activos_ids = {p["id_producto"] for p in client.get("/api/v1/productos", headers=admin_headers).json()}
+        assert p_mg_id not in activos_ids
+        todos_ids = {p["id_producto"] for p in client.get("/api/v1/productos?incluir_inactivos=true", headers=admin_headers).json()}
+        assert p_mg_id in todos_ids
+        r_on = client.patch(f"/api/v1/productos/{p_mg_id}/estado", json={"estado": True}, headers=admin_headers)
+        assert r_on.status_code == 200 and r_on.json()["estado"] is True
+
+        # Proveedores: CRUD completo (POST + PUT + PATCH estado)
+        r_pr_new = client.post(
+            "/api/v1/proveedores",
+            json={"nombre": "Distribuidora Oriente S.A.", "nit": "0614-010101-101-1", "dias_credito": 15},
+            headers=admin_headers,
+        )
+        assert r_pr_new.status_code == 201
+        pr_id = r_pr_new.json()["id_proveedor"]
+        assert client.put(
+            f"/api/v1/proveedores/{pr_id}",
+            json={"nombre": "Distribuidora Oriente Editada", "dias_credito": 30},
+            headers=admin_headers,
+        ).status_code == 200
+        assert client.patch(f"/api/v1/proveedores/{pr_id}/estado", json={"estado": False}, headers=admin_headers).json()["estado"] is False
+        assert client.patch(f"/api/v1/proveedores/{pr_id}/estado", json={"estado": True}, headers=admin_headers).json()["estado"] is True
+        print("[OK] 29. ERET 18 automático en devolución FE, margen preservado en Compras, Productos activar/desactivar y Proveedores CRUD")
+
+        # 30. A-04: Rate limiting en /auth/login
         rate_limiter.reset()
         got_429 = False
         for _ in range(15):
@@ -937,12 +1049,12 @@ def run_e2e():
                 got_429 = True
                 break
         assert got_429, "Rate limiter no activó HTTP 429 en /auth/login"
-        print("[OK] 29. Rate limiting activo en /auth/login (HTTP 429 confirmado)")
+        print("[OK] 30. Rate limiting activo en /auth/login (HTTP 429 confirmado)")
 
     engine.dispose()
     if os.path.exists(TEST_DB):
         os.remove(TEST_DB)
-    print("\n=== TODAS LAS 29 PRUEBAS END-TO-END, FEL-SV DTE 2.0, WOMPI Y APPSEC PASARON AL 100% ===")
+    print("\n=== TODAS LAS 30 PRUEBAS END-TO-END, FEL-SV DTE 2.0, WOMPI Y APPSEC PASARON AL 100% ===")
 
 
 if __name__ == "__main__":
