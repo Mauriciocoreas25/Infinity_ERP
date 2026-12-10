@@ -316,14 +316,17 @@
                 }
 
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-                    <b style="font-size:12px;">Lotes de Documentos a Reportar (Fecha El Salvador UTC-6)</b>
+                    <div>
+                        <b style="font-size:12px;">Lotes de Documentos a Reportar (EOP 17)</b>
+                        <div style="font-size:11px; color:var(--text-muted);">En FVS (02) o rangos Del–Al, MH exige fecha individual vacía (null). No mezclar 02 y 97 en el mismo envío.</div>
+                    </div>
                     <button class="btn" style="padding:3px 9px; font-size:11px;" @onclick="AgregarFilaEop">+ Agregar Fila</button>
                 </div>
                 <table class="table">
                     <thead>
                         <tr>
                             <th style="width:120px;">Tipo Doc.</th>
-                            <th style="width:118px;">Fecha</th>
+                            <th style="width:122px;">Fecha (solo 97 ind.)</th>
                             <th>Descripción *</th>
                             <th style="width:76px;">Del</th>
                             <th style="width:76px;">Al</th>
@@ -337,6 +340,7 @@
                         @foreach (var it in _eopItems)
                         {
                             var grav = FinancialRoundingHelper.Round2(it.Cantidad * it.PrecioUni);
+                            var esRango = it.TipoDocumento == "02" || !string.IsNullOrWhiteSpace(it.DocDel) || !string.IsNullOrWhiteSpace(it.DocAl);
                             <tr>
                                 <td>
                                     <select class="input" style="padding:3px 5px; font-size:11px;" @bind="it.TipoDocumento">
@@ -344,7 +348,16 @@
                                         <option value="97">97 - Ctrl. Int.</option>
                                     </select>
                                 </td>
-                                <td><input class="input mono" style="padding:3px 5px; font-size:11px;" @bind="it.FechaEmision" placeholder="YYYY-MM-DD" /></td>
+                                <td>
+                                    @if (esRango)
+                                    {
+                                        <input class="input mono" style="padding:3px 5px; font-size:11px; background:#F3F2EE; color:var(--text-muted);" value="" disabled placeholder="No aplica (rango)" />
+                                    }
+                                    else
+                                    {
+                                        <input class="input mono" style="padding:3px 5px; font-size:11px;" @bind="it.FechaEmision" placeholder="YYYY-MM-DD" />
+                                    }
+                                </td>
                                 <td><input class="input" style="padding:3px 6px; font-size:11px;" @bind="it.Descripcion" /></td>
                                 <td><input class="input mono" style="padding:3px 5px; font-size:11px;" @bind="it.DocDel" /></td>
                                 <td><input class="input mono" style="padding:3px 5px; font-size:11px;" @bind="it.DocAl" /></td>
@@ -572,7 +585,6 @@
 
     private async Task AbrirModalEventosAsync()
     {
-        var hoySv = ThermalPrintService.ConvertirAHoraElSalvador(null).ToString("yyyy-MM-dd");
         _tabEventos = "eop";
         _eopResultado = null;
         _eopError = "";
@@ -581,7 +593,7 @@
             new ItemEopRequestDto
             {
                 TipoDocumento = "02",
-                FechaEmision = hoySv,
+                FechaEmision = null,
                 Cantidad = 1,
                 Descripcion = "Resumen diario de Facturas de Venta Simplificada",
                 DocDel = "00001",
@@ -595,8 +607,8 @@
 
     private void AgregarFilaEop()
     {
-        var hoySv = ThermalPrintService.ConvertirAHoraElSalvador(null).ToString("yyyy-MM-dd");
-        _eopItems.Add(new ItemEopRequestDto { TipoDocumento = "02", FechaEmision = hoySv, Cantidad = 1, PrecioUni = 1.00m });
+        var tipoActual = _eopItems.FirstOrDefault()?.TipoDocumento ?? "02";
+        _eopItems.Add(new ItemEopRequestDto { TipoDocumento = tipoActual, FechaEmision = null, Cantidad = 1, PrecioUni = 1.00m });
     }
 
     private async Task CambiarAHistorialEventosAsync()
@@ -610,13 +622,30 @@
     private async Task EmitirEopAsync()
     {
         _eopError = "";
+        if (_eopItems.Select(x => x.TipoDocumento).Distinct().Count() > 1)
+        {
+            _eopError = "MH no permite mezclar documentos 02 (FVS) y 97 (Control Interno) en el mismo Evento EOP (17).";
+            return;
+        }
+        var hoySv = ThermalPrintService.ConvertirAHoraElSalvador(null).ToString("yyyy-MM-dd");
         foreach (var it in _eopItems)
         {
-            if (string.IsNullOrWhiteSpace(it.Descripcion) || string.IsNullOrWhiteSpace(it.DocDel) || string.IsNullOrWhiteSpace(it.DocAl) || it.Cantidad <= 0 || it.PrecioUni <= 0)
+            var esRango = it.TipoDocumento == "02" || !string.IsNullOrWhiteSpace(it.DocDel) || !string.IsNullOrWhiteSpace(it.DocAl);
+            if (string.IsNullOrWhiteSpace(it.Descripcion) || it.Cantidad <= 0 || it.PrecioUni <= 0)
             {
-                _eopError = "Completa tipo, descripción, rango Del/Al, cantidad y precio unitario en todas las filas.";
+                _eopError = "Completa descripción, cantidad y precio unitario en todas las filas.";
                 return;
             }
+            if (esRango && (string.IsNullOrWhiteSpace(it.DocDel) || string.IsNullOrWhiteSpace(it.DocAl)))
+            {
+                _eopError = "Para FVS (02) o declaración por rango debes indicar tanto Del como Al.";
+                return;
+            }
+            it.DocDel = string.IsNullOrWhiteSpace(it.DocDel) ? null : it.DocDel.Trim();
+            it.DocAl = string.IsNullOrWhiteSpace(it.DocAl) ? null : it.DocAl.Trim();
+            it.FechaEmision = esRango
+                ? null
+                : (string.IsNullOrWhiteSpace(it.FechaEmision) ? hoySv : it.FechaEmision.Trim());
             it.VentaGravada = FinancialRoundingHelper.Round2(it.Cantidad * it.PrecioUni);
         }
         _emitiendoEop = true;

@@ -558,8 +558,8 @@ public sealed class ItemEopRequestDto
     [JsonPropertyName("fecha_emision")] public string? FechaEmision { get; set; }
     [JsonPropertyName("cantidad")] public int Cantidad { get; set; } = 1;
     [JsonPropertyName("descripcion")] public string Descripcion { get; set; } = "Resumen diario de Facturas de Venta Simplificada";
-    [JsonPropertyName("doc_del")] public string DocDel { get; set; } = "00001";
-    [JsonPropertyName("doc_al")] public string DocAl { get; set; } = "00001";
+    [JsonPropertyName("doc_del")] public string? DocDel { get; set; } = "00001";
+    [JsonPropertyName("doc_al")] public string? DocAl { get; set; } = "00001";
     [JsonPropertyName("precio_uni")] public decimal PrecioUni { get; set; } = 1.00m;
     [JsonPropertyName("venta_gravada")] public decimal? VentaGravada { get; set; }
 }

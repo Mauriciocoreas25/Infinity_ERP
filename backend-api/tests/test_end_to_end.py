@@ -1095,6 +1095,7 @@ def run_e2e():
             if "/api/Events/eop" in url:
                 body = json.loads(req.data.decode("utf-8"))
                 assert body["items"][0]["tipoDocumento"] == "02"
+                assert body["items"][0]["fechaEmision"] is None
                 assert body["items"][0]["ventaGravada"] == 45.0
                 return _FakeHttpResp({
                     "eventId": "eop-uuid-1717",

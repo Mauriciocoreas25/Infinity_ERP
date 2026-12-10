@@ -73,8 +73,8 @@ class ItemEopIn(StrictInModel):
     fecha_emision: date | None = None
     cantidad: int = Field(..., ge=1, le=100000)
     descripcion: str = Field(..., min_length=3, max_length=250)
-    doc_del: str = Field(..., min_length=1, max_length=30)
-    doc_al: str = Field(..., min_length=1, max_length=30)
+    doc_del: str | None = Field(default=None, max_length=30)
+    doc_al: str | None = Field(default=None, max_length=30)
     precio_uni: Decimal = Field(..., gt=0, le=Decimal("1000000.00"))
     venta_gravada: Decimal | None = Field(default=None, gt=0, le=Decimal("10000000.00"))
 

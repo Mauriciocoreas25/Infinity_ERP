@@ -956,15 +956,29 @@ def emitir_fse_fel(db: Session, datos: dict) -> dict:
 def emitir_eop_fel(items_in: list[dict]) -> dict:
     """
     Emite y transmite un Evento de Operaciones Especiales — EOP (`17`, v1 — fe-eop-v1.json)
-    vía `POST /api/Events/eop` según MANUAL_INTEGRACION_POS.md Sec. 4.3.
+    vía `POST /api/Events/eop` según Normativa DTE 2.0 y MANUAL_INTEGRACION_POS.md Sec. 4.3.
+    Regla MH (`fe-eop-v1.json`):
+    - No mezclar `tipoDocumento` ("02" FVS y "97" Control Interno) en el mismo evento.
+    - Cuando se declara por rango (`docDel`/`docAl`, obligatorio en "02" FVS),
+      `fechaEmision` en `cuerpoDocumento` NO aplica y debe enviarse en `null` (evita
+      `[cuerpoDocumento.item.N.fechaEmision] VALOR EN CAMPO NO APLICA`).
+    - Solo en declaración individual sin rango (`97` uno a uno) aplica `fechaEmision` (UTC-6).
     """
     if not fel_esta_configurado():
         raise HTTPException(status_code=503, detail="La integración FEL-SV no está habilitada en el servidor.")
 
+    tipos = {str(it.get("tipo_documento") or "").strip() for it in items_in}
+    if len(tipos) > 1:
+        raise HTTPException(
+            status_code=400,
+            detail="MH no permite mezclar documentos 02 (FVS) y 97 (Control Interno) en el mismo Evento EOP (17).",
+        )
+
     hoy_sv = _fecha_sv(None).strftime("%Y-%m-%d")
     items_payload = []
     monto_total = Decimal("0.00")
-    for it in items_in:
+    for idx, it in enumerate(items_in, start=1):
+        tipo_doc = str(it["tipo_documento"]).strip()
         cant = int(it["cantidad"])
         p_uni = round4(Decimal(str(it["precio_uni"])))
         v_grav = (
@@ -973,16 +987,40 @@ def emitir_eop_fel(items_in: list[dict]) -> dict:
             else round2(Decimal(cant) * p_uni)
         )
         monto_total += v_grav
-        fec_raw = it.get("fecha_emision")
-        fec_str = fec_raw.isoformat() if hasattr(fec_raw, "isoformat") else (str(fec_raw).strip() if fec_raw else hoy_sv)
+
+        doc_del = str(it.get("doc_del") or "").strip()[:30] or None
+        doc_al = str(it.get("doc_al") or "").strip()[:30] or None
+        if tipo_doc == "02" and (not doc_del or not doc_al):
+            raise HTTPException(
+                status_code=400,
+                detail=f"Fila {idx}: para FVS (02) debes indicar el rango correlativo Del y Al.",
+            )
+        if bool(doc_del) != bool(doc_al):
+            raise HTTPException(
+                status_code=400,
+                detail=f"Fila {idx}: si usas rango debes completar tanto Del como Al.",
+            )
+
+        es_por_rango = bool(doc_del and doc_al) or tipo_doc == "02"
+        if es_por_rango:
+            # MH rechaza fechaEmision no nula cuando se declara por rango / FVS 02
+            fec_str = None
+        else:
+            fec_raw = it.get("fecha_emision")
+            fec_str = (
+                fec_raw.isoformat()
+                if hasattr(fec_raw, "isoformat")
+                else (str(fec_raw).strip() if fec_raw else hoy_sv)
+            )
+
         items_payload.append(
             {
-                "tipoDocumento": str(it["tipo_documento"]).strip(),
+                "tipoDocumento": tipo_doc,
                 "fechaEmision": fec_str,
                 "cantidad": cant,
                 "descripcion": str(it["descripcion"]).strip()[:250],
-                "docDel": str(it["doc_del"]).strip()[:30],
-                "docAl": str(it["doc_al"]).strip()[:30],
+                "docDel": doc_del,
+                "docAl": doc_al,
                 "precioUni": float(p_uni),
                 "ventaGravada": float(v_grav),
             }
