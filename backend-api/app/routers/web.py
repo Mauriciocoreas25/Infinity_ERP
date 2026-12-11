@@ -42,6 +42,7 @@ from app.models.models import (
     EnlacePagoWompi,
     KardexInventario,
     PedidoWeb,
+    PedidoWebHistorial,
     Producto,
     Usuario,
     Venta,
@@ -608,6 +609,18 @@ def crear_pedido_web(
     )
     db.add(pedido)
     db.flush()
+    db.add(
+        PedidoWebHistorial(
+            id_pedido_web=pedido.id_pedido_web,
+            estado_anterior=None,
+            estado_nuevo="Nuevo",
+            id_usuario=None,
+            usuario_nombre=f"Cliente Web ({cliente.nombre[:60]})",
+            rol_usuario="ClienteWeb",
+            responsable_operativo=None,
+            observacion=f"Pedido creado desde Tienda en Línea ({payload.tipo_entrega} / {payload.metodo_pago})",
+        )
+    )
 
     for prod, item, cant_base, precio_u, sub_linea in detalles_prep:
         prod.stock_reservado_web = round3(Decimal(prod.stock_reservado_web) + cant_base)
@@ -706,6 +719,14 @@ def seguimiento_pedido_web(
         "costo_envio": pedido.costo_envio,
         "total": pedido.total,
         "fecha_creacion": pedido.fecha_creacion,
+        "historial": [
+            {
+                "estado": h.estado_nuevo,
+                "fecha_hora": h.fecha_hora,
+                "nota": h.observacion,
+            }
+            for h in pedido.historial
+        ],
         "items": [
             {
                 "producto": d.producto.nombre if d.producto else "",
@@ -718,13 +739,53 @@ def seguimiento_pedido_web(
     }
 
 
+def _registrar_evento_pedido(
+    db: Session,
+    pedido: PedidoWeb,
+    estado_anterior: str | None,
+    estado_nuevo: str,
+    user: Usuario | None = None,
+    responsable_operativo: str | None = None,
+    observacion: str | None = None,
+) -> None:
+    db.add(
+        PedidoWebHistorial(
+            id_pedido_web=pedido.id_pedido_web,
+            estado_anterior=estado_anterior,
+            estado_nuevo=estado_nuevo,
+            id_usuario=user.id_usuario if user else None,
+            usuario_nombre=user.nombre_completo if user else "Sistema",
+            rol_usuario=(user.rol.nombre if (user and user.rol) else ("Sistema" if not user else "Staff")),
+            responsable_operativo=(responsable_operativo or "").strip()[:120] or None,
+            observacion=(observacion or "").strip()[:350] or None,
+        )
+    )
+
+
 # === GESTIÓN INTERNA DE PEDIDOS WEB DESDE DESKTOP ERP ===
 @router.get("/pedidos-web")
-def listar_pedidos_web(db: Session = Depends(get_db), _: Usuario = Depends(get_current_user)):
+def listar_pedidos_web(
+    estado: str | None = Query(default=None, max_length=25),
+    q: str | None = Query(default=None, max_length=80),
+    db: Session = Depends(get_db),
+    _: Usuario = Depends(get_current_user),
+):
     liberados = _liberar_reservas_vencidas(db)
     if liberados > 0:
         db.commit()
-    rows = db.query(PedidoWeb).order_by(PedidoWeb.fecha_creacion.desc()).limit(100).all()
+    qry = db.query(PedidoWeb)
+    if estado and estado.strip():
+        qry = qry.filter(PedidoWeb.estado_pedido == estado.strip())
+    if q and q.strip():
+        term = f"%{q.strip()}%"
+        qry = qry.filter(
+            or_(
+                PedidoWeb.codigo_pedido.ilike(term),
+                PedidoWeb.cliente_nombre.ilike(term),
+                PedidoWeb.cliente_telefono.ilike(term),
+            )
+        )
+    rows = qry.order_by(PedidoWeb.fecha_creacion.desc()).limit(150).all()
     return [
         {
             "id_pedido_web": p.id_pedido_web,
@@ -737,10 +798,92 @@ def listar_pedidos_web(db: Session = Depends(get_db), _: Usuario = Depends(get_c
             "estado_pago": p.estado_pago,
             "estado_pedido": p.estado_pedido,
             "total": p.total,
+            "id_venta": p.id_venta,
+            "items_count": len(p.detalles),
+            "preparado_por": p.preparado_por,
+            "fecha_preparacion": p.fecha_preparacion,
+            "despachado_por": p.despachado_por,
+            "fecha_despacho": p.fecha_despacho,
+            "entregado_por": p.entregado_por,
+            "fecha_entrega": p.fecha_entrega,
+            "recibido_por": p.recibido_por,
             "fecha_creacion": p.fecha_creacion,
+            "fecha_actualizacion": p.fecha_actualizacion,
         }
         for p in rows
     ]
+
+
+@router.get("/pedidos-web/{id_pedido}")
+def detalle_pedido_web(
+    id_pedido: int,
+    db: Session = Depends(get_db),
+    _: Usuario = Depends(get_current_user),
+):
+    """Devuelve detalle completo, artículos de alistado, DTE vinculado y bitácora auditable de trazabilidad."""
+    p = db.query(PedidoWeb).filter(PedidoWeb.id_pedido_web == id_pedido).first()
+    if not p:
+        raise HTTPException(status_code=404, detail="Pedido web no encontrado.")
+
+    venta = db.query(Venta).filter(Venta.id_venta == p.id_venta).first() if p.id_venta else None
+
+    return {
+        "id_pedido_web": p.id_pedido_web,
+        "codigo_pedido": p.codigo_pedido,
+        "cliente_nombre": p.cliente_nombre,
+        "cliente_telefono": p.cliente_telefono,
+        "cliente_correo": p.cliente_correo,
+        "tipo_comprobante": p.tipo_comprobante,
+        "tipo_entrega": p.tipo_entrega,
+        "direccion_entrega": p.direccion_entrega,
+        "referencia_ubicacion": p.referencia_ubicacion,
+        "metodo_pago": p.metodo_pago,
+        "referencia_pago_pasarela": p.referencia_pago_pasarela,
+        "estado_pago": p.estado_pago,
+        "estado_pedido": p.estado_pedido,
+        "subtotal": p.subtotal,
+        "costo_envio": p.costo_envio,
+        "total": p.total,
+        "notas_cliente": p.notas_cliente,
+        "id_venta": p.id_venta,
+        "venta_num_comprobante": venta.num_comprobante if venta else None,
+        "dte_estado": venta.dte_estado if venta else None,
+        "dte_numero_control": venta.dte_numero_control if venta else None,
+        "preparado_por": p.preparado_por,
+        "fecha_preparacion": p.fecha_preparacion,
+        "despachado_por": p.despachado_por,
+        "fecha_despacho": p.fecha_despacho,
+        "entregado_por": p.entregado_por,
+        "fecha_entrega": p.fecha_entrega,
+        "recibido_por": p.recibido_por,
+        "fecha_creacion": p.fecha_creacion,
+        "fecha_actualizacion": p.fecha_actualizacion,
+        "items": [
+            {
+                "id_producto": d.id_producto,
+                "sku": d.producto.sku_interno if d.producto else "",
+                "producto": d.producto.nombre if d.producto else f"Producto #{d.id_producto}",
+                "presentacion": d.presentacion,
+                "cantidad": d.cantidad,
+                "precio_unitario": d.precio_unitario,
+                "subtotal": d.subtotal,
+            }
+            for d in p.detalles
+        ],
+        "historial": [
+            {
+                "id_historial": h.id_historial,
+                "estado_anterior": h.estado_anterior,
+                "estado_nuevo": h.estado_nuevo,
+                "usuario_nombre": h.usuario_nombre,
+                "rol_usuario": h.rol_usuario,
+                "responsable_operativo": h.responsable_operativo,
+                "observacion": h.observacion,
+                "fecha_hora": h.fecha_hora,
+            }
+            for h in p.historial
+        ],
+    }
 
 
 @router.patch("/pedidos-web/{id_pedido}/estado")
@@ -778,6 +921,10 @@ def actualizar_estado_pedido_web(
         else []
     )
     pmap = {p.id_producto: p for p in prods}
+    ahora = datetime.now()
+    obs_limpia = (payload.observacion or "").strip()[:350] or None
+    resp_op = (payload.responsable_operativo or "").strip()[:120] or None
+    recibido = (payload.recibido_por or "").strip()[:120] or None
 
     if payload.estado_pedido == "Cancelado":
         for det in pedido.detalles:
@@ -792,7 +939,7 @@ def actualizar_estado_pedido_web(
 
     elif payload.estado_pedido == "Entregado":
         subtotal_neto, iva = desglosar_iva_incluido(Decimal(pedido.total))
-        hoy_str = datetime.now().strftime("%Y%m%d")
+        hoy_str = ahora.strftime("%Y%m%d")
         tipo_doc = pedido.tipo_comprobante if pedido.tipo_comprobante in ("Factura", "CCF") else "Factura"
 
         venta = Venta(
@@ -862,8 +1009,27 @@ def actualizar_estado_pedido_web(
         pedido.id_venta = venta.id_venta
         pedido.estado_pedido = "Entregado"
         pedido.estado_pago = "Pagado"
+        pedido.entregado_por = user.nombre_completo
+        pedido.fecha_entrega = ahora
+        pedido.recibido_por = recibido or pedido.cliente_nombre
     else:
         pedido.estado_pedido = payload.estado_pedido
+        if payload.estado_pedido == "Preparando":
+            pedido.preparado_por = resp_op or user.nombre_completo
+            pedido.fecha_preparacion = ahora
+        elif payload.estado_pedido in ("ListoRetiro", "EnRuta"):
+            pedido.despachado_por = resp_op or user.nombre_completo
+            pedido.fecha_despacho = ahora
+
+    _registrar_evento_pedido(
+        db,
+        pedido,
+        estado_anterior=estado_anterior,
+        estado_nuevo=pedido.estado_pedido,
+        user=user,
+        responsable_operativo=recibido if payload.estado_pedido == "Entregado" else resp_op,
+        observacion=obs_limpia,
+    )
 
     registrar_auditoria(
         db,
@@ -876,6 +1042,9 @@ def actualizar_estado_pedido_web(
             "estado_anterior": estado_anterior,
             "estado_nuevo": pedido.estado_pedido,
             "estado_pago": pedido.estado_pago,
+            "responsable": resp_op,
+            "recibido_por": recibido,
+            "observacion": obs_limpia,
         },
         ip_origen=get_client_ip(request),
     )
@@ -886,6 +1055,10 @@ def actualizar_estado_pedido_web(
         "estado_pedido": pedido.estado_pedido,
         "estado_pago": pedido.estado_pago,
         "id_venta": pedido.id_venta,
+        "preparado_por": pedido.preparado_por,
+        "despachado_por": pedido.despachado_por,
+        "entregado_por": pedido.entregado_por,
+        "recibido_por": pedido.recibido_por,
     }
 
 
@@ -933,11 +1106,21 @@ async def webhook_wompi(
     nuevo_estado_pago = "Pagado" if aprobada else "Rechazado"
 
     if pedido:
+        est_ant = pedido.estado_pedido
         pedido.estado_pago = nuevo_estado_pago
         if aprobada and pedido.estado_pedido == "Nuevo":
             pedido.estado_pedido = "Confirmado"
         if payload.idTransaccion:
             pedido.referencia_pago_pasarela = payload.idTransaccion
+        _registrar_evento_pedido(
+            db,
+            pedido,
+            estado_anterior=est_ant,
+            estado_nuevo=pedido.estado_pedido,
+            user=None,
+            responsable_operativo="Pasarela Wompi",
+            observacion=f"Pago {nuevo_estado_pago} vía Wompi" + (f" (Tx: {payload.idTransaccion})" if payload.idTransaccion else ""),
+        )
 
     if enlace:
         enlace.estado = nuevo_estado_pago

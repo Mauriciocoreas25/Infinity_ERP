@@ -1166,7 +1166,87 @@ def run_e2e():
             app_settings.FEL_API_KEY = prev_fk
         print("[OK] 30. FSE (14 v2 con retención 10% + dir DTE 2.0), EOP (17 v1) y listado de Eventos FEL-SV")
 
-        # 31. A-04: Rate limiting en /auth/login
+        # 31. Cotización cargada al PDV (GET detalle + id_cotizacion) y trazabilidad completa de Pedidos Web
+        r_cot2 = client.post(
+            "/api/v1/cotizaciones",
+            json={
+                "cliente_nombre_libre": "Obra Santa Rosa",
+                "items": [{"id_producto": prod["id_producto"], "presentacion": "Detalle", "cantidad_vendida": "2"}],
+            },
+            headers=admin_headers,
+        )
+        assert r_cot2.status_code == 201, r_cot2.text
+        id_cot2 = r_cot2.json()["id_cotizacion"]
+        cot2_det = client.get(f"/api/v1/cotizaciones/{id_cot2}", headers=admin_headers)
+        assert cot2_det.status_code == 200 and len(cot2_det.json()["detalles"]) == 1
+        assert cot2_det.json()["detalles"][0]["sku_interno"] == "FLC-000001"
+        r_v_cot = client.post(
+            "/api/v1/ventas",
+            json={
+                "tipo_comprobante": "Ticket",
+                "metodo_pago": "Efectivo",
+                "monto_pagado": "5.00",
+                "id_cotizacion": id_cot2,
+                "items": [{"id_producto": prod["id_producto"], "presentacion": "Detalle", "cantidad_vendida": "2"}],
+            },
+            headers=admin_headers,
+        )
+        assert r_v_cot.status_code == 201, r_v_cot.text
+        cot2_after = client.get(f"/api/v1/cotizaciones/{id_cot2}", headers=admin_headers).json()
+        assert cot2_after["estado"] == "Convertida" and cot2_after["id_venta_generada"] == r_v_cot.json()["id_venta"]
+
+        # Trazabilidad de Pedidos Web por estados (Confirmado -> Preparando -> ListoRetiro -> Entregado + bitácora)
+        pedidos_erp = client.get("/api/v1/pedidos-web", headers=admin_headers).json()
+        assert len(pedidos_erp) >= 1
+        # Crear un pedido nuevo desde cuenta web para probar ciclo completo de 4 estados
+        r_login_ana = client.post(
+            "/api/v1/web/auth/login",
+            json={"correo": "ana@correo.sv", "clave": "AnaLopez2026*!"},
+        )
+        assert r_login_ana.status_code == 200
+        ana_h2 = {"Authorization": f"Bearer {r_login_ana.json()['access_token']}"}
+        r_ped2 = client.post(
+            "/api/v1/web/pedidos",
+            json={
+                "tipo_comprobante": "Factura",
+                "tipo_entrega": "RetiroTienda",
+                "metodo_pago": "ContraEntrega",
+                "items": [{"id_producto": prod["id_producto"], "presentacion": "Detalle", "cantidad": "1"}],
+            },
+            headers=ana_h2,
+        )
+        assert r_ped2.status_code == 201, r_ped2.text
+        pid2 = r_ped2.json()["id_pedido_web"]
+        assert client.patch(
+            f"/api/v1/pedidos-web/{pid2}/estado",
+            json={"estado_pedido": "Confirmado", "observacion": "Pedido verificado telefónicamente"},
+            headers=admin_headers,
+        ).status_code == 200
+        assert client.patch(
+            f"/api/v1/pedidos-web/{pid2}/estado",
+            json={"estado_pedido": "Preparando", "responsable_operativo": "Bodeguero Carlos", "observacion": "Alistado en bodega"},
+            headers=admin_headers,
+        ).status_code == 200
+        assert client.patch(
+            f"/api/v1/pedidos-web/{pid2}/estado",
+            json={"estado_pedido": "ListoRetiro", "responsable_operativo": "Mostrador 1", "observacion": "En ventanilla"},
+            headers=admin_headers,
+        ).status_code == 200
+        r_ent = client.patch(
+            f"/api/v1/pedidos-web/{pid2}/estado",
+            json={"estado_pedido": "Entregado", "recibido_por": "Ana Constructora DUI 01234567-8", "observacion": "Entregado completo"},
+            headers=admin_headers,
+        )
+        assert r_ent.status_code == 200, r_ent.text
+        det_ped2 = client.get(f"/api/v1/pedidos-web/{pid2}", headers=admin_headers).json()
+        assert det_ped2["preparado_por"] == "Bodeguero Carlos"
+        assert det_ped2["despachado_por"] == "Mostrador 1"
+        assert det_ped2["recibido_por"] == "Ana Constructora DUI 01234567-8"
+        assert det_ped2["entregado_por"] is not None
+        assert len(det_ped2["historial"]) == 5  # Nuevo + Confirmado + Preparando + ListoRetiro + Entregado
+        print("[OK] 31. Cotización -> PDV (detalle + conversión automática) y trazabilidad auditable de Pedidos Web (5 estados)")
+
+        # 32. A-04: Rate limiting en /auth/login
         rate_limiter.reset()
         got_429 = False
         for _ in range(15):
@@ -1175,12 +1255,12 @@ def run_e2e():
                 got_429 = True
                 break
         assert got_429, "Rate limiter no activó HTTP 429 en /auth/login"
-        print("[OK] 31. Rate limiting activo en /auth/login (HTTP 429 confirmado)")
+        print("[OK] 32. Rate limiting activo en /auth/login (HTTP 429 confirmado)")
 
     engine.dispose()
     if os.path.exists(TEST_DB):
         os.remove(TEST_DB)
-    print("\n=== TODAS LAS 31 PRUEBAS END-TO-END, FEL-SV DTE 2.0, WOMPI Y APPSEC PASARON AL 100% ===")
+    print("\n=== TODAS LAS 32 PRUEBAS END-TO-END, FEL-SV DTE 2.0, WOMPI Y APPSEC PASARON AL 100% ===")
 
 
 if __name__ == "__main__":

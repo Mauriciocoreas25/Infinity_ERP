@@ -105,6 +105,7 @@ public sealed class CrearVentaRequestDto
     [JsonPropertyName("monto_pagado")] public decimal MontoPagado { get; set; }
     [JsonPropertyName("id_venta_referencia")] public int? IdVentaReferencia { get; set; }
     [JsonPropertyName("bien_titulo_remision")] public string? BienTituloRemision { get; set; }
+    [JsonPropertyName("id_cotizacion")] public int? IdCotizacion { get; set; }
     [JsonPropertyName("items")] public List<DetalleVentaRequestDto> Items { get; set; } = new();
 }
 
@@ -215,12 +216,82 @@ public sealed class PedidoWebResumenDto
     [JsonPropertyName("codigo_pedido")] public string CodigoPedido { get; set; } = string.Empty;
     [JsonPropertyName("cliente_nombre")] public string ClienteNombre { get; set; } = string.Empty;
     [JsonPropertyName("cliente_telefono")] public string ClienteTelefono { get; set; } = string.Empty;
+    [JsonPropertyName("tipo_comprobante")] public string TipoComprobante { get; set; } = "Factura";
     [JsonPropertyName("tipo_entrega")] public string TipoEntrega { get; set; } = string.Empty;
     [JsonPropertyName("metodo_pago")] public string MetodoPago { get; set; } = string.Empty;
     [JsonPropertyName("total")] public decimal Total { get; set; }
     [JsonPropertyName("estado_pago")] public string EstadoPago { get; set; } = string.Empty;
     [JsonPropertyName("estado_pedido")] public string EstadoPedido { get; set; } = string.Empty;
+    [JsonPropertyName("id_venta")] public int? IdVenta { get; set; }
+    [JsonPropertyName("items_count")] public int ItemsCount { get; set; }
+    [JsonPropertyName("preparado_por")] public string? PreparadoPor { get; set; }
+    [JsonPropertyName("fecha_preparacion")] public DateTime? FechaPreparacion { get; set; }
+    [JsonPropertyName("despachado_por")] public string? DespachadoPor { get; set; }
+    [JsonPropertyName("fecha_despacho")] public DateTime? FechaDespacho { get; set; }
+    [JsonPropertyName("entregado_por")] public string? EntregadoPor { get; set; }
+    [JsonPropertyName("fecha_entrega")] public DateTime? FechaEntrega { get; set; }
+    [JsonPropertyName("recibido_por")] public string? RecibidoPor { get; set; }
     [JsonPropertyName("fecha_creacion")] public DateTime FechaCreacion { get; set; }
+    [JsonPropertyName("fecha_actualizacion")] public DateTime? FechaActualizacion { get; set; }
+}
+
+public sealed class PedidoWebItemDto
+{
+    [JsonPropertyName("id_producto")] public int IdProducto { get; set; }
+    [JsonPropertyName("sku")] public string Sku { get; set; } = string.Empty;
+    [JsonPropertyName("producto")] public string Producto { get; set; } = string.Empty;
+    [JsonPropertyName("presentacion")] public string Presentacion { get; set; } = "Detalle";
+    [JsonPropertyName("cantidad")] public decimal Cantidad { get; set; }
+    [JsonPropertyName("precio_unitario")] public decimal PrecioUnitario { get; set; }
+    [JsonPropertyName("subtotal")] public decimal Subtotal { get; set; }
+}
+
+public sealed class PedidoWebHistorialItemDto
+{
+    [JsonPropertyName("id_historial")] public int IdHistorial { get; set; }
+    [JsonPropertyName("estado_anterior")] public string? EstadoAnterior { get; set; }
+    [JsonPropertyName("estado_nuevo")] public string EstadoNuevo { get; set; } = string.Empty;
+    [JsonPropertyName("usuario_nombre")] public string UsuarioNombre { get; set; } = string.Empty;
+    [JsonPropertyName("rol_usuario")] public string? RolUsuario { get; set; }
+    [JsonPropertyName("responsable_operativo")] public string? ResponsableOperativo { get; set; }
+    [JsonPropertyName("observacion")] public string? Observacion { get; set; }
+    [JsonPropertyName("fecha_hora")] public DateTime FechaHora { get; set; }
+}
+
+public sealed class PedidoWebDetalleDto
+{
+    [JsonPropertyName("id_pedido_web")] public int IdPedidoWeb { get; set; }
+    [JsonPropertyName("codigo_pedido")] public string CodigoPedido { get; set; } = string.Empty;
+    [JsonPropertyName("cliente_nombre")] public string ClienteNombre { get; set; } = string.Empty;
+    [JsonPropertyName("cliente_telefono")] public string ClienteTelefono { get; set; } = string.Empty;
+    [JsonPropertyName("cliente_correo")] public string? ClienteCorreo { get; set; }
+    [JsonPropertyName("tipo_comprobante")] public string TipoComprobante { get; set; } = "Factura";
+    [JsonPropertyName("tipo_entrega")] public string TipoEntrega { get; set; } = string.Empty;
+    [JsonPropertyName("direccion_entrega")] public string? DireccionEntrega { get; set; }
+    [JsonPropertyName("referencia_ubicacion")] public string? ReferenciaUbicacion { get; set; }
+    [JsonPropertyName("metodo_pago")] public string MetodoPago { get; set; } = string.Empty;
+    [JsonPropertyName("referencia_pago_pasarela")] public string? ReferenciaPagoPasarela { get; set; }
+    [JsonPropertyName("estado_pago")] public string EstadoPago { get; set; } = string.Empty;
+    [JsonPropertyName("estado_pedido")] public string EstadoPedido { get; set; } = string.Empty;
+    [JsonPropertyName("subtotal")] public decimal Subtotal { get; set; }
+    [JsonPropertyName("costo_envio")] public decimal CostoEnvio { get; set; }
+    [JsonPropertyName("total")] public decimal Total { get; set; }
+    [JsonPropertyName("notas_cliente")] public string? NotasCliente { get; set; }
+    [JsonPropertyName("id_venta")] public int? IdVenta { get; set; }
+    [JsonPropertyName("venta_num_comprobante")] public string? VentaNumComprobante { get; set; }
+    [JsonPropertyName("dte_estado")] public string? DteEstado { get; set; }
+    [JsonPropertyName("dte_numero_control")] public string? DteNumeroControl { get; set; }
+    [JsonPropertyName("preparado_por")] public string? PreparadoPor { get; set; }
+    [JsonPropertyName("fecha_preparacion")] public DateTime? FechaPreparacion { get; set; }
+    [JsonPropertyName("despachado_por")] public string? DespachadoPor { get; set; }
+    [JsonPropertyName("fecha_despacho")] public DateTime? FechaDespacho { get; set; }
+    [JsonPropertyName("entregado_por")] public string? EntregadoPor { get; set; }
+    [JsonPropertyName("fecha_entrega")] public DateTime? FechaEntrega { get; set; }
+    [JsonPropertyName("recibido_por")] public string? RecibidoPor { get; set; }
+    [JsonPropertyName("fecha_creacion")] public DateTime FechaCreacion { get; set; }
+    [JsonPropertyName("fecha_actualizacion")] public DateTime? FechaActualizacion { get; set; }
+    [JsonPropertyName("items")] public List<PedidoWebItemDto> Items { get; set; } = new();
+    [JsonPropertyName("historial")] public List<PedidoWebHistorialItemDto> Historial { get; set; } = new();
 }
 
 public sealed class CambioPrecioDto
@@ -318,6 +389,44 @@ public sealed class CotizacionResumenDto
     [JsonPropertyName("fecha_vencimiento")] public DateOnly FechaVencimiento { get; set; }
     [JsonPropertyName("estado")] public string Estado { get; set; } = "Activa";
     [JsonPropertyName("items_count")] public int ItemsCount { get; set; }
+}
+
+public sealed class CotizacionDetalleLineaDto
+{
+    [JsonPropertyName("id_detalle_cot")] public int IdDetalleCot { get; set; }
+    [JsonPropertyName("id_producto")] public int IdProducto { get; set; }
+    [JsonPropertyName("sku_interno")] public string SkuInterno { get; set; } = string.Empty;
+    [JsonPropertyName("codigo_barras")] public string? CodigoBarras { get; set; }
+    [JsonPropertyName("nombre")] public string Nombre { get; set; } = string.Empty;
+    [JsonPropertyName("presentacion")] public string Presentacion { get; set; } = "Detalle";
+    [JsonPropertyName("cantidad_vendida")] public decimal CantidadVendida { get; set; }
+    [JsonPropertyName("precio_unitario")] public decimal PrecioUnitario { get; set; }
+    [JsonPropertyName("descuento")] public decimal Descuento { get; set; }
+    [JsonPropertyName("subtotal")] public decimal Subtotal { get; set; }
+    [JsonPropertyName("unidad_base_abrev")] public string UnidadBaseAbrev { get; set; } = "u";
+    [JsonPropertyName("unidad_empaque_abrev")] public string? UnidadEmpaqueAbrev { get; set; }
+    [JsonPropertyName("cantidad_por_empaque")] public decimal? CantidadPorEmpaque { get; set; }
+    [JsonPropertyName("precio_detalle")] public decimal PrecioDetalle { get; set; }
+    [JsonPropertyName("precio_caja")] public decimal? PrecioCaja { get; set; }
+    [JsonPropertyName("stock_actual")] public decimal StockActual { get; set; }
+    [JsonPropertyName("stock_disponible")] public decimal StockDisponible { get; set; }
+}
+
+public sealed class CotizacionDetalleDto
+{
+    [JsonPropertyName("id_cotizacion")] public int IdCotizacion { get; set; }
+    [JsonPropertyName("num_cotizacion")] public string NumCotizacion { get; set; } = string.Empty;
+    [JsonPropertyName("id_cliente")] public int IdCliente { get; set; } = 1;
+    [JsonPropertyName("cliente_nombre")] public string ClienteNombre { get; set; } = "Consumidor Final";
+    [JsonPropertyName("subtotal")] public decimal Subtotal { get; set; }
+    [JsonPropertyName("descuento")] public decimal Descuento { get; set; }
+    [JsonPropertyName("total")] public decimal Total { get; set; }
+    [JsonPropertyName("fecha_emision")] public DateTime FechaEmision { get; set; }
+    [JsonPropertyName("fecha_vencimiento")] public DateOnly FechaVencimiento { get; set; }
+    [JsonPropertyName("estado")] public string Estado { get; set; } = "Activa";
+    [JsonPropertyName("id_venta_generada")] public int? IdVentaGenerada { get; set; }
+    [JsonPropertyName("observaciones")] public string? Observaciones { get; set; }
+    [JsonPropertyName("detalles")] public List<CotizacionDetalleLineaDto> Detalles { get; set; } = new();
 }
 
 public sealed class CrearCotizacionRequestDto

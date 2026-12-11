@@ -56,6 +56,13 @@ def ensure_schema_upgrades() -> None:
         ("pedidos_web", "reserva_expira_en", "TIMESTAMP NULL", "DATETIME NULL"),
         ("pedidos_web", "tipo_comprobante", "VARCHAR(20) NOT NULL DEFAULT 'Factura'", "VARCHAR(20) NOT NULL DEFAULT 'Factura'"),
         ("pedidos_web", "url_pago_wompi", "VARCHAR(500) NULL", "VARCHAR(500) NULL"),
+        ("pedidos_web", "preparado_por", "VARCHAR(120) NULL", "VARCHAR(120) NULL"),
+        ("pedidos_web", "fecha_preparacion", "TIMESTAMP NULL", "DATETIME NULL"),
+        ("pedidos_web", "despachado_por", "VARCHAR(120) NULL", "VARCHAR(120) NULL"),
+        ("pedidos_web", "fecha_despacho", "TIMESTAMP NULL", "DATETIME NULL"),
+        ("pedidos_web", "entregado_por", "VARCHAR(120) NULL", "VARCHAR(120) NULL"),
+        ("pedidos_web", "fecha_entrega", "TIMESTAMP NULL", "DATETIME NULL"),
+        ("pedidos_web", "recibido_por", "VARCHAR(120) NULL", "VARCHAR(120) NULL"),
         # Emisor DTE Ministerio de Hacienda El Salvador
         ("configuracion_negocio", "cod_actividad", "VARCHAR(10) NULL", "VARCHAR(10) NULL"),
         ("configuracion_negocio", "desc_actividad", "VARCHAR(200) NULL", "VARCHAR(200) NULL"),

@@ -373,23 +373,47 @@ public sealed class ApiClientService : IDisposable
         }
     }
 
-    public async Task<List<PedidoWebResumenDto>> ObtenerPedidosWebAsync()
+    public async Task<List<PedidoWebResumenDto>> ObtenerPedidosWebAsync(string? estado = null, string? q = null)
     {
-        try { return await _http.GetFromJsonAsync<List<PedidoWebResumenDto>>($"{BaseUrl}/api/v1/pedidos-web") ?? new(); }
+        try
+        {
+            var qs = new List<string>();
+            if (!string.IsNullOrWhiteSpace(estado)) qs.Add($"estado={Uri.EscapeDataString(estado.Trim())}");
+            if (!string.IsNullOrWhiteSpace(q)) qs.Add($"q={Uri.EscapeDataString(q.Trim())}");
+            var suffix = qs.Count > 0 ? "?" + string.Join("&", qs) : "";
+            return await _http.GetFromJsonAsync<List<PedidoWebResumenDto>>($"{BaseUrl}/api/v1/pedidos-web{suffix}") ?? new();
+        }
         catch { return new(); }
     }
 
-    public async Task<bool> ActualizarEstadoPedidoWebAsync(int idPedido, string nuevoEstado)
+    public async Task<PedidoWebDetalleDto?> ObtenerDetallePedidoWebAsync(int idPedido)
+    {
+        try { return await _http.GetFromJsonAsync<PedidoWebDetalleDto>($"{BaseUrl}/api/v1/pedidos-web/{idPedido}"); }
+        catch { return null; }
+    }
+
+    public async Task<(bool Ok, string Message)> ActualizarEstadoPedidoWebAsync(
+        int idPedido,
+        string nuevoEstado,
+        string? estadoPago = null,
+        string? observacion = null,
+        string? responsableOperativo = null,
+        string? recibidoPor = null)
     {
         try
         {
             var resp = await _http.PatchAsJsonAsync($"{BaseUrl}/api/v1/pedidos-web/{idPedido}/estado", new
             {
-                estado_pedido = nuevoEstado
+                estado_pedido = nuevoEstado,
+                estado_pago = string.IsNullOrWhiteSpace(estadoPago) ? null : estadoPago,
+                observacion = string.IsNullOrWhiteSpace(observacion) ? null : observacion.Trim(),
+                responsable_operativo = string.IsNullOrWhiteSpace(responsableOperativo) ? null : responsableOperativo.Trim(),
+                recibido_por = string.IsNullOrWhiteSpace(recibidoPor) ? null : recibidoPor.Trim()
             });
-            return resp.IsSuccessStatusCode;
+            if (!resp.IsSuccessStatusCode) return (false, await ExtractErrorAsync(resp));
+            return (true, $"Pedido actualizado a '{nuevoEstado}'.");
         }
-        catch { return false; }
+        catch { return (false, "Sin conexión con el servidor."); }
     }
 
     public async Task<List<CambioPrecioDto>> ObtenerCambiosPrecioPendientesAsync()
@@ -598,6 +622,12 @@ public sealed class ApiClientService : IDisposable
     {
         try { return await _http.GetFromJsonAsync<List<CotizacionResumenDto>>($"{BaseUrl}/api/v1/cotizaciones") ?? new(); }
         catch { return new(); }
+    }
+
+    public async Task<CotizacionDetalleDto?> ObtenerDetalleCotizacionAsync(int idCotizacion)
+    {
+        try { return await _http.GetFromJsonAsync<CotizacionDetalleDto>($"{BaseUrl}/api/v1/cotizaciones/{idCotizacion}"); }
+        catch { return null; }
     }
 
     public async Task<(bool Ok, string Message)> CrearCotizacionAsync(CrearCotizacionRequestDto dto)

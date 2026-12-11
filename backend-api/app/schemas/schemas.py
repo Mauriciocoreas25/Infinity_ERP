@@ -204,6 +204,7 @@ class CrearVentaRequest(StrictInModel):
     monto_pagado: Decimal = Field(default=Decimal("0.00"), ge=0, le=Decimal("1000000.00"))
     id_venta_referencia: int | None = Field(default=None, ge=1)
     bien_titulo_remision: Literal["01", "02", "03", "04", "05"] | None = None
+    id_cotizacion: int | None = Field(default=None, ge=1)
     items: list[DetalleVentaIn] = Field(..., min_length=1, max_length=200)
 
 
@@ -329,6 +330,9 @@ class CrearPedidoWebRequest(StrictInModel):
 class ActualizarEstadoPedidoWebIn(StrictInModel):
     estado_pedido: Literal["Nuevo", "Confirmado", "Preparando", "ListoRetiro", "EnRuta", "Entregado", "Cancelado"]
     estado_pago: Literal["Pendiente", "Pagado", "Rechazado", "Reembolsado"] | None = None
+    observacion: str | None = Field(default=None, max_length=350)
+    responsable_operativo: str | None = Field(default=None, max_length=120)
+    recibido_por: str | None = Field(default=None, max_length=120)
 
 
 class WompiWebhookIn(StrictInModel):

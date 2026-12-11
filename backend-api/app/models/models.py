@@ -447,6 +447,7 @@ class DetalleCotizacion(Base):
     subtotal: Mapped[Decimal] = mapped_column(Numeric(18, 2), nullable=False)
 
     cotizacion: Mapped[Cotizacion] = relationship("Cotizacion", back_populates="detalles")
+    producto: Mapped[Producto] = relationship("Producto")
 
 
 class PedidoWeb(Base):
@@ -473,12 +474,42 @@ class PedidoWeb(Base):
     id_venta: Mapped[int | None] = mapped_column(ForeignKey("ventas.id_venta"), nullable=True)
     notas_cliente: Mapped[str | None] = mapped_column(String(400), nullable=True)
     reserva_expira_en: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    preparado_por: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    fecha_preparacion: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    despachado_por: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    fecha_despacho: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    entregado_por: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    fecha_entrega: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    recibido_por: Mapped[str | None] = mapped_column(String(120), nullable=True)
     fecha_creacion: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, server_default=func.now(), nullable=False)
     fecha_actualizacion: Mapped[datetime] = mapped_column(
         DateTime, server_default=func.now(), onupdate=func.now(), nullable=False
     )
 
     detalles: Mapped[list["DetallePedidoWeb"]] = relationship("DetallePedidoWeb", back_populates="pedido")
+    historial: Mapped[list["PedidoWebHistorial"]] = relationship(
+        "PedidoWebHistorial",
+        back_populates="pedido",
+        order_by="PedidoWebHistorial.fecha_hora.asc()",
+    )
+
+
+class PedidoWebHistorial(Base):
+    """Bitácora auditable de cada transición de estado de un Pedido Web (quién preparó, despachó, entregó)."""
+    __tablename__ = "pedidos_web_historial"
+
+    id_historial: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    id_pedido_web: Mapped[int] = mapped_column(ForeignKey("pedidos_web.id_pedido_web"), nullable=False, index=True)
+    estado_anterior: Mapped[str | None] = mapped_column(String(25), nullable=True)
+    estado_nuevo: Mapped[str] = mapped_column(String(25), nullable=False)
+    id_usuario: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id_usuario"), nullable=True)
+    usuario_nombre: Mapped[str] = mapped_column(String(120), nullable=False)
+    rol_usuario: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    responsable_operativo: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    observacion: Mapped[str | None] = mapped_column(String(350), nullable=True)
+    fecha_hora: Mapped[datetime] = mapped_column(DateTime, default=datetime.now, server_default=func.now(), nullable=False)
+
+    pedido: Mapped[PedidoWeb] = relationship("PedidoWeb", back_populates="historial")
 
 
 class DetallePedidoWeb(Base):

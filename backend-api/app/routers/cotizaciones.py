@@ -56,6 +56,66 @@ def listar_cotizaciones(
     return resultado
 
 
+@router.get("/{id_cotizacion}")
+def obtener_detalle_cotizacion(
+    id_cotizacion: int,
+    db: Session = Depends(get_db),
+    _: Usuario = Depends(get_current_user),
+):
+    """Devuelve el detalle completo de la cotización para cargarla directamente en el Punto de Venta."""
+    c = db.query(Cotizacion).filter(Cotizacion.id_cotizacion == id_cotizacion).first()
+    if not c:
+        raise HTTPException(status_code=404, detail="Cotización no encontrada.")
+    hoy = date.today()
+    estado_efectivo = "Vencida" if (c.estado == "Activa" and c.fecha_vencimiento < hoy) else c.estado
+
+    lineas = []
+    for d in c.detalles:
+        p = d.producto
+        stock_disp = (
+            round3(Decimal(p.stock_actual) - Decimal(p.stock_reservado_web))
+            if p
+            else Decimal("0.000")
+        )
+        lineas.append(
+            {
+                "id_detalle_cot": d.id_detalle_cot,
+                "id_producto": d.id_producto,
+                "sku_interno": p.sku_interno if p else "",
+                "codigo_barras": p.codigo_barras if p else None,
+                "nombre": p.nombre if p else f"Producto #{d.id_producto}",
+                "presentacion": d.presentacion,
+                "cantidad_vendida": d.cantidad_vendida,
+                "precio_unitario": d.precio_unitario,
+                "descuento": d.descuento,
+                "subtotal": d.subtotal,
+                "unidad_base_abrev": p.unidad_base.abreviatura if (p and p.unidad_base) else "u",
+                "unidad_empaque_abrev": p.unidad_empaque.abreviatura if (p and p.unidad_empaque) else None,
+                "cantidad_por_empaque": p.cantidad_por_empaque if p else None,
+                "precio_detalle": p.precio_detalle if p else d.precio_unitario,
+                "precio_caja": p.precio_caja if p else None,
+                "stock_actual": p.stock_actual if p else Decimal("0.000"),
+                "stock_disponible": stock_disp,
+            }
+        )
+
+    return {
+        "id_cotizacion": c.id_cotizacion,
+        "num_cotizacion": c.num_cotizacion,
+        "id_cliente": c.id_cliente or 1,
+        "cliente_nombre": c.cliente_nombre_libre or "Consumidor Final",
+        "subtotal": c.subtotal,
+        "descuento": c.descuento,
+        "total": c.total,
+        "fecha_emision": c.fecha_emision,
+        "fecha_vencimiento": c.fecha_vencimiento,
+        "estado": estado_efectivo,
+        "id_venta_generada": c.id_venta_generada,
+        "observaciones": c.observaciones,
+        "detalles": lineas,
+    }
+
+
 @router.post("", status_code=201)
 def crear_cotizacion(
     payload: CrearCotizacionRequest,

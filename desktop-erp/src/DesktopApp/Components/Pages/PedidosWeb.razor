@@ -2,44 +2,127 @@
 @inject ApiClientService Api
 @inject NavigationManager Nav
 
-<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
-    <h2 style="margin:0; color:var(--text-main);">Pedidos de Tienda en Línea</h2>
-    <button class="btn" @onclick="CargarAsync">Refrescar Pedidos</button>
+<div class="sap-page-header">
+    <div>
+        <h2 style="margin:0;">Pedidos de Tienda en Línea — Trazabilidad y Despacho</h2>
+        <span style="font-size:12.5px; color:var(--text-muted);">
+            Control por estados (Nuevo → Confirmado → Preparando → Listo / En Ruta → Entregado) con auditoría de quién preparó, despachó y entregó
+        </span>
+    </div>
+    <button class="btn" @onclick="CargarAsync"><i class="bi bi-arrow-clockwise"></i> Refrescar</button>
 </div>
+
+<!-- KPIs rápidos por etapa -->
+<div class="kpi-grid" style="margin-bottom:14px;">
+    <div class="sap-tile tile-critical" style="cursor:pointer;" @onclick='() => FiltrarPorEstadoAsync("Nuevo")'>
+        <div class="kpi-label">Nuevos / Por Confirmar</div>
+        <div class="kpi-value num">@_todosPedidos.Count(p => p.EstadoPedido == "Nuevo")</div>
+        <div class="kpi-sub">Pendientes de revisión</div>
+    </div>
+    <div class="sap-tile tile-neutral" style="cursor:pointer;" @onclick='() => FiltrarPorEstadoAsync("Preparando")'>
+        <div class="kpi-label">Confirmados / En Preparación</div>
+        <div class="kpi-value num">@_todosPedidos.Count(p => p.EstadoPedido is "Confirmado" or "Preparando")</div>
+        <div class="kpi-sub">En alistado de bodega</div>
+    </div>
+    <div class="sap-tile tile-positive" style="cursor:pointer;" @onclick='() => FiltrarPorEstadoAsync("ListoRetiro")'>
+        <div class="kpi-label">Listos Retiro / En Ruta</div>
+        <div class="kpi-value num">@_todosPedidos.Count(p => p.EstadoPedido is "ListoRetiro" or "EnRuta")</div>
+        <div class="kpi-sub">Esperando entrega al cliente</div>
+    </div>
+    <div class="sap-tile tile-positive" style="cursor:pointer;" @onclick='() => FiltrarPorEstadoAsync("Entregado")'>
+        <div class="kpi-label">Entregados / Facturados</div>
+        <div class="kpi-value num">@_todosPedidos.Count(p => p.EstadoPedido == "Entregado")</div>
+        <div class="kpi-sub">Cancelados: @_todosPedidos.Count(p => p.EstadoPedido == "Cancelado")</div>
+    </div>
+</div>
+
+<!-- Barra de filtro limpio (un solo buscador + estado) -->
+<div class="filter-bar">
+    <button class="btn @(string.IsNullOrEmpty(_estadoFiltro) ? "btn-primary" : "")" style="padding:5px 10px; font-size:12px;" @onclick='() => FiltrarPorEstadoAsync("")'>Todos (@_todosPedidos.Count)</button>
+    <button class="btn @(_estadoFiltro == "Nuevo" ? "btn-primary" : "")" style="padding:5px 10px; font-size:12px;" @onclick='() => FiltrarPorEstadoAsync("Nuevo")'>Nuevo</button>
+    <button class="btn @(_estadoFiltro == "Confirmado" ? "btn-primary" : "")" style="padding:5px 10px; font-size:12px;" @onclick='() => FiltrarPorEstadoAsync("Confirmado")'>Confirmado</button>
+    <button class="btn @(_estadoFiltro == "Preparando" ? "btn-primary" : "")" style="padding:5px 10px; font-size:12px;" @onclick='() => FiltrarPorEstadoAsync("Preparando")'>Preparando</button>
+    <button class="btn @(_estadoFiltro == "ListoRetiro" ? "btn-primary" : "")" style="padding:5px 10px; font-size:12px;" @onclick='() => FiltrarPorEstadoAsync("ListoRetiro")'>Listo Retiro</button>
+    <button class="btn @(_estadoFiltro == "EnRuta" ? "btn-primary" : "")" style="padding:5px 10px; font-size:12px;" @onclick='() => FiltrarPorEstadoAsync("EnRuta")'>En Ruta</button>
+    <button class="btn @(_estadoFiltro == "Entregado" ? "btn-primary" : "")" style="padding:5px 10px; font-size:12px;" @onclick='() => FiltrarPorEstadoAsync("Entregado")'>Entregado</button>
+    <button class="btn @(_estadoFiltro == "Cancelado" ? "btn-primary" : "")" style="padding:5px 10px; font-size:12px;" @onclick='() => FiltrarPorEstadoAsync("Cancelado")'>Cancelado</button>
+
+    <div style="margin-left:auto; display:flex; gap:6px; align-items:center;">
+        <input class="input" style="width:220px; padding:5px 8px; font-size:12px;" placeholder="Buscar código, cliente o teléfono..." @bind="_busqueda" @bind:event="oninput" />
+    </div>
+</div>
+
+@if (!string.IsNullOrWhiteSpace(_mensaje))
+{
+    <div class="badge @(_mensajeOk ? "badge-ok" : "badge-danger")" style="width:100%; padding:10px 14px; border-radius:8px; margin-bottom:12px;">
+        @_mensaje
+    </div>
+}
 
 <div class="card">
     <table class="table">
         <thead>
             <tr>
-                <th>Código</th>
+                <th>Código / Fecha</th>
                 <th>Cliente / Teléfono</th>
-                <th>Entrega</th>
+                <th>Entrega / Doc.</th>
                 <th>Pago</th>
                 <th style="text-align:right;">Total</th>
                 <th>Estado</th>
+                <th>Trazabilidad (Responsables)</th>
                 <th>Acciones</th>
             </tr>
         </thead>
         <tbody>
-            @if (_pedidos.Count == 0)
+            @if (PedidosFiltrados.Count == 0)
             {
-                <tr><td colspan="7" style="text-align:center; padding:24px; color:var(--text-muted);">No hay pedidos web registrados todavía.</td></tr>
+                <tr><td colspan="8" style="text-align:center; padding:24px; color:var(--text-muted);">No hay pedidos web que coincidan con el filtro seleccionado.</td></tr>
             }
-            @foreach (var p in _pedidos)
+            @foreach (var p in PedidosFiltrados)
             {
                 <tr>
-                    <td class="mono" style="font-weight:700;">@p.CodigoPedido</td>
-                    <td>@p.ClienteNombre <div class="mono" style="font-size:11px; color:var(--text-muted);">@p.ClienteTelefono</div></td>
-                    <td>@p.TipoEntrega</td>
-                    <td>@p.MetodoPago (@p.EstadoPago)</td>
+                    <td>
+                        <div class="mono" style="font-weight:700; white-space:nowrap;">@p.CodigoPedido</div>
+                        <div class="mono" style="font-size:11px; color:var(--text-muted);">@p.FechaCreacion.ToString("dd/MM/yyyy HH:mm")</div>
+                    </td>
+                    <td>
+                        <div style="font-weight:600;">@p.ClienteNombre</div>
+                        <div class="mono" style="font-size:11px; color:var(--text-muted);">@p.ClienteTelefono · @p.ItemsCount ítem(s)</div>
+                    </td>
+                    <td>
+                        <div>@(p.TipoEntrega == "EnvioDomicilio" ? "Envío a Domicilio" : "Retiro en Tienda")</div>
+                        <span class="badge badge-info" style="font-size:10px;">@p.TipoComprobante</span>
+                    </td>
+                    <td>
+                        <div>@p.MetodoPago</div>
+                        <span class="badge @(p.EstadoPago == "Pagado" ? "badge-ok" : (p.EstadoPago == "Rechazado" ? "badge-danger" : "badge-warn"))" style="font-size:10px;">
+                            @p.EstadoPago
+                        </span>
+                    </td>
                     <td class="num" style="text-align:right; font-weight:700;">$@p.Total.ToString("0.00")</td>
-                    <td><span class="badge badge-info">@p.EstadoPedido</span></td>
-                    <td style="display:flex; gap:6px;">
-                        @if (p.EstadoPedido != "Entregado" && p.EstadoPedido != "Cancelado")
+                    <td><span class="badge @ClaseBadgeEstado(p.EstadoPedido)">@EtiquetaEstado(p.EstadoPedido)</span></td>
+                    <td style="font-size:11.5px; color:var(--text-muted); line-height:1.35;">
+                        @if (!string.IsNullOrWhiteSpace(p.PreparadoPor))
                         {
-                            <button class="btn btn-primary" style="padding:4px 8px; font-size:12px;" @onclick='() => CambiarEstado(p.IdPedidoWeb, "Entregado")'>Despachar</button>
-                            <button class="btn btn-danger" style="padding:4px 8px; font-size:12px;" @onclick='() => CambiarEstado(p.IdPedidoWeb, "Cancelado")'>Cancelar</button>
+                            <div><b>Preparó:</b> @p.PreparadoPor</div>
                         }
+                        @if (!string.IsNullOrWhiteSpace(p.DespachadoPor))
+                        {
+                            <div><b>Despachó:</b> @p.DespachadoPor</div>
+                        }
+                        @if (!string.IsNullOrWhiteSpace(p.EntregadoPor))
+                        {
+                            <div style="color:var(--primary);"><b>Entregó:</b> @p.EntregadoPor</div>
+                        }
+                        @if (string.IsNullOrWhiteSpace(p.PreparadoPor) && string.IsNullOrWhiteSpace(p.DespachadoPor) && string.IsNullOrWhiteSpace(p.EntregadoPor))
+                        {
+                            <span>Sin gestionar aún</span>
+                        }
+                    </td>
+                    <td>
+                        <button class="btn btn-primary" style="padding:5px 10px; font-size:12px; white-space:nowrap;" @onclick="() => AbrirDetalleAsync(p.IdPedidoWeb)">
+                            <i class="bi bi-diagram-3"></i> Gestionar / Trazabilidad
+                        </button>
                     </td>
                 </tr>
             }
@@ -47,8 +130,268 @@
     </table>
 </div>
 
+<!-- MODAL COMPLETO DE TRAZABILIDAD, ALISTADO Y GESTIÓN DE ESTADOS -->
+@if (_detalle is not null)
+{
+    var pasos = _detalle.TipoEntrega == "EnvioDomicilio"
+        ? new[] { ("Nuevo", "Nuevo"), ("Confirmado", "Confirmado"), ("Preparando", "Preparando"), ("EnRuta", "En Ruta"), ("Entregado", "Entregado") }
+        : new[] { ("Nuevo", "Nuevo"), ("Confirmado", "Confirmado"), ("Preparando", "Preparando"), ("ListoRetiro", "Listo Retiro"), ("Entregado", "Entregado") };
+    var idxActual = Array.FindIndex(pasos, s => s.Item1 == _detalle.EstadoPedido);
+    var esFinal = _detalle.EstadoPedido is "Entregado" or "Cancelado";
+
+    <div class="modal-backdrop">
+        <div class="modal-card" style="width:920px; max-height:92vh; overflow-y:auto;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+                <div>
+                    <h3 style="margin:0;">
+                        Pedido <span class="mono">@_detalle.CodigoPedido</span>
+                        <span class="badge @ClaseBadgeEstado(_detalle.EstadoPedido)" style="margin-left:8px;">@EtiquetaEstado(_detalle.EstadoPedido)</span>
+                    </h3>
+                    <span style="font-size:12px; color:var(--text-muted);">
+                        Creado el @_detalle.FechaCreacion.ToString("dd/MM/yyyy HH:mm") · @_detalle.TipoComprobante · @(_detalle.TipoEntrega == "EnvioDomicilio" ? "Envío a Domicilio" : "Retiro en Tienda")
+                    </span>
+                </div>
+                <button class="btn" @onclick="() => _detalle = null">Cerrar</button>
+            </div>
+
+            <!-- Barra visual de progreso de 5 etapas -->
+            @if (_detalle.EstadoPedido != "Cancelado")
+            {
+                <div style="display:grid; grid-template-columns:repeat(5, 1fr); gap:6px; margin-bottom:14px;">
+                    @for (int i = 0; i < pasos.Length; i++)
+                    {
+                        var completado = idxActual >= i;
+                        var activo = idxActual == i;
+                        <div style="padding:7px 8px; border-radius:8px; text-align:center; font-size:11.5px; font-weight:700;
+                                    border:1px solid @(activo ? "var(--primary)" : "var(--border-color)");
+                                    background:@(completado ? "rgba(5,150,105,0.12)" : "#FAF9F5");
+                                    color:@(completado ? "var(--primary)" : "var(--text-muted)");">
+                            @(i + 1). @pasos[i].Item2
+                        </div>
+                    }
+                </div>
+            }
+
+            <!-- Ficha cliente + entrega + facturación -->
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:14px;">
+                <div style="background:#FAF9F5; border:1px solid var(--border-color); border-radius:8px; padding:10px 12px; font-size:12.5px;">
+                    <div style="font-weight:800; margin-bottom:6px; color:var(--text-main);">Cliente y Entrega</div>
+                    <div><b>Cliente:</b> @_detalle.ClienteNombre</div>
+                    <div><b>Teléfono:</b> <span class="mono">@_detalle.ClienteTelefono</span> @(string.IsNullOrWhiteSpace(_detalle.ClienteCorreo) ? "" : $"· {_detalle.ClienteCorreo}")</div>
+                    @if (!string.IsNullOrWhiteSpace(_detalle.DireccionEntrega))
+                    {
+                        <div><b>Dirección:</b> @_detalle.DireccionEntrega</div>
+                    }
+                    @if (!string.IsNullOrWhiteSpace(_detalle.ReferenciaUbicacion))
+                    {
+                        <div><b>Referencia:</b> @_detalle.ReferenciaUbicacion</div>
+                    }
+                    @if (!string.IsNullOrWhiteSpace(_detalle.NotasCliente))
+                    {
+                        <div style="margin-top:4px; color:var(--warning-text);"><b>Nota cliente:</b> @_detalle.NotasCliente</div>
+                    }
+                </div>
+
+                <div style="background:#FAF9F5; border:1px solid var(--border-color); border-radius:8px; padding:10px 12px; font-size:12.5px;">
+                    <div style="font-weight:800; margin-bottom:6px; color:var(--text-main);">Pago, Facturación y Responsables</div>
+                    <div><b>Pago:</b> @_detalle.MetodoPago · <span class="badge @(_detalle.EstadoPago == "Pagado" ? "badge-ok" : "badge-warn")">@_detalle.EstadoPago</span></div>
+                    <div><b>Total:</b> <span class="num" style="font-weight:800; color:var(--primary);">$@_detalle.Total.ToString("0.00")</span> (Envío: $@_detalle.CostoEnvio.ToString("0.00"))</div>
+                    @if (!string.IsNullOrWhiteSpace(_detalle.VentaNumComprobante))
+                    {
+                        <div><b>Venta / DTE:</b> <span class="mono">@_detalle.VentaNumComprobante</span> · <span class="badge badge-info">@_detalle.DteEstado</span></div>
+                    }
+                    <div style="margin-top:4px; font-size:11.5px; color:var(--text-muted);">
+                        <span><b>Preparó:</b> @(_detalle.PreparadoPor ?? "-")</span> ·
+                        <span><b>Despachó:</b> @(_detalle.DespachadoPor ?? "-")</span> ·
+                        <span><b>Entregó:</b> @(_detalle.EntregadoPor ?? "-")</span>
+                        @if (!string.IsNullOrWhiteSpace(_detalle.RecibidoPor))
+                        {
+                            <div><b>Recibido por:</b> @_detalle.RecibidoPor</div>
+                        }
+                    </div>
+                </div>
+            </div>
+
+            <!-- Hoja de Alistado / Artículos -->
+            <div style="margin-bottom:14px;">
+                <b style="font-size:12.5px; display:block; margin-bottom:6px;">Artículos del Pedido (Hoja de Alistado)</b>
+                <table class="table">
+                    <thead>
+                        <tr>
+                            <th>SKU</th>
+                            <th>Producto</th>
+                            <th>Presentación</th>
+                            <th style="text-align:right;">Cantidad</th>
+                            <th style="text-align:right;">P. Unit.</th>
+                            <th style="text-align:right;">Subtotal</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var it in _detalle.Items)
+                        {
+                            <tr>
+                                <td class="mono" style="white-space:nowrap;">@it.Sku</td>
+                                <td>@it.Producto</td>
+                                <td><span class="badge badge-info">@it.Presentacion</span></td>
+                                <td class="num" style="text-align:right; font-weight:700;">@it.Cantidad.ToString("0.###")</td>
+                                <td class="num" style="text-align:right;">$@it.PrecioUnitario.ToString("0.00")</td>
+                                <td class="num" style="text-align:right; font-weight:700;">$@it.Subtotal.ToString("0.00")</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+
+            <!-- Panel de Actualización de Estado con Auditoría -->
+            @if (!esFinal)
+            {
+                <div style="background:#F7FAF8; border:1px solid var(--border-strong); border-radius:10px; padding:12px; margin-bottom:14px;">
+                    <div style="font-weight:800; font-size:13px; margin-bottom:8px; color:var(--primary);">
+                        <i class="bi bi-shield-check"></i> Registrar Avance de Estado (Auditado con usuario @Api.CurrentUser?.NombreCompleto)
+                    </div>
+
+                    @if (!string.IsNullOrWhiteSpace(_modalError))
+                    {
+                        <div class="badge badge-danger" style="width:100%; padding:7px 10px; margin-bottom:8px;">@_modalError</div>
+                    }
+
+                    <div style="display:grid; grid-template-columns:190px 1fr 1fr; gap:8px; margin-bottom:8px;">
+                        <div>
+                            <label style="font-size:11px; font-weight:700; color:var(--text-muted); display:block; margin-bottom:3px;">NUEVO ESTADO *</label>
+                            <select class="input" @bind="_nuevoEstado">
+                                <option value="Confirmado">Confirmado</option>
+                                <option value="Preparando">Preparando (Alistado)</option>
+                                @if (_detalle.TipoEntrega == "EnvioDomicilio")
+                                {
+                                    <option value="EnRuta">En Ruta (Enviado)</option>
+                                }
+                                else
+                                {
+                                    <option value="ListoRetiro">Listo para Retiro</option>
+                                }
+                                <option value="Entregado">Entregado (Facturar + DTE)</option>
+                                <option value="Cancelado">Cancelado (Liberar Stock)</option>
+                            </select>
+                        </div>
+
+                        @if (_nuevoEstado == "Entregado")
+                        {
+                            <div>
+                                <label style="font-size:11px; font-weight:700; color:var(--text-muted); display:block; margin-bottom:3px;">RECIBIDO POR (Nombre / DUI) *</label>
+                                <input class="input" @bind="_recibidoPor" placeholder="Ej. Ana López · DUI 01234567-8" />
+                            </div>
+                        }
+                        else
+                        {
+                            <div>
+                                <label style="font-size:11px; font-weight:700; color:var(--text-muted); display:block; margin-bottom:3px;">
+                                    @(_nuevoEstado == "Preparando" ? "PREPARADOR / BODEGUERO" : (_nuevoEstado is "EnRuta" or "ListoRetiro" ? "MOTORISTA / ENCARGADO DESPACHO" : "RESPONSABLE OPERATIVO"))
+                                </label>
+                                <input class="input" @bind="_responsableOperativo" placeholder="@(Api.CurrentUser?.NombreCompleto ?? "Nombre del responsable")" />
+                            </div>
+                        }
+
+                        @if (Api.CurrentUser?.Rol == "Admin")
+                        {
+                            <div>
+                                <label style="font-size:11px; font-weight:700; color:var(--text-muted); display:block; margin-bottom:3px;">ESTADO DE PAGO (Admin)</label>
+                                <select class="input" @bind="_nuevoEstadoPago">
+                                    <option value="">Mantener (@_detalle.EstadoPago)</option>
+                                    <option value="Pendiente">Pendiente</option>
+                                    <option value="Pagado">Pagado</option>
+                                    <option value="Rechazado">Rechazado</option>
+                                    <option value="Reembolsado">Reembolsado</option>
+                                </select>
+                            </div>
+                        }
+                        else
+                        {
+                            <div></div>
+                        }
+                    </div>
+
+                    <div style="display:flex; gap:8px; align-items:center;">
+                        <input class="input" style="flex:1;" @bind="_observacionEstado" placeholder="@(_nuevoEstado == "Cancelado" ? "Motivo obligatorio de la cancelación..." : "Observación / nota de auditoría (ej. # guía, bultos entregados, verificación de pago)...")" />
+                        <button class="btn @(_nuevoEstado == "Cancelado" ? "btn-danger" : "btn-primary")" disabled="@_guardandoEstado" @onclick="GuardarCambioEstadoAsync">
+                            @(_guardandoEstado ? "Guardando..." : (_nuevoEstado == "Entregado" ? "Confirmar Entrega y Facturar" : (_nuevoEstado == "Cancelado" ? "Cancelar Pedido" : $"Avanzar a {EtiquetaEstado(_nuevoEstado)}")))
+                        </button>
+                    </div>
+                </div>
+            }
+
+            <!-- Bitácora Cronológica Auditable -->
+            <div>
+                <b style="font-size:12.5px; display:block; margin-bottom:6px;">
+                    <i class="bi bi-clock-history"></i> Bitácora de Trazabilidad (@_detalle.Historial.Count evento(s))
+                </b>
+                <table class="table">
+                    <thead>
+                        <tr>
+                            <th style="width:135px;">Fecha / Hora</th>
+                            <th>Transición</th>
+                            <th>Usuario ERP / Rol</th>
+                            <th>Responsable / Recibió</th>
+                            <th>Observación</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @if (_detalle.Historial.Count == 0)
+                        {
+                            <tr><td colspan="5" style="text-align:center; color:var(--text-muted); padding:14px;">Sin eventos registrados todavía.</td></tr>
+                        }
+                        @foreach (var h in _detalle.Historial)
+                        {
+                            <tr>
+                                <td class="mono" style="font-size:11.5px; white-space:nowrap;">@h.FechaHora.ToString("dd/MM/yyyy HH:mm")</td>
+                                <td style="white-space:nowrap;">
+                                    @if (!string.IsNullOrWhiteSpace(h.EstadoAnterior))
+                                    {
+                                        <span style="font-size:11px; color:var(--text-muted);">@EtiquetaEstado(h.EstadoAnterior) → </span>
+                                    }
+                                    <span class="badge @ClaseBadgeEstado(h.EstadoNuevo)">@EtiquetaEstado(h.EstadoNuevo)</span>
+                                </td>
+                                <td>
+                                    <div style="font-weight:600; font-size:12px;">@h.UsuarioNombre</div>
+                                    @if (!string.IsNullOrWhiteSpace(h.RolUsuario))
+                                    {
+                                        <span style="font-size:10.5px; color:var(--text-muted);">@h.RolUsuario</span>
+                                    }
+                                </td>
+                                <td style="font-size:12px;">@(string.IsNullOrWhiteSpace(h.ResponsableOperativo) ? "-" : h.ResponsableOperativo)</td>
+                                <td style="font-size:12px; color:var(--text-muted);">@(string.IsNullOrWhiteSpace(h.Observacion) ? "-" : h.Observacion)</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+}
+
 @code {
-    private List<PedidoWebResumenDto> _pedidos = new();
+    private List<PedidoWebResumenDto> _todosPedidos = new();
+    private PedidoWebDetalleDto? _detalle;
+    private string _estadoFiltro = "";
+    private string _busqueda = "";
+    private string _mensaje = "";
+    private bool _mensajeOk = true;
+
+    private string _nuevoEstado = "Confirmado";
+    private string _nuevoEstadoPago = "";
+    private string _responsableOperativo = "";
+    private string _recibidoPor = "";
+    private string _observacionEstado = "";
+    private string _modalError = "";
+    private bool _guardandoEstado;
+
+    private List<PedidoWebResumenDto> PedidosFiltrados => _todosPedidos
+        .Where(p =>
+            (string.IsNullOrWhiteSpace(_estadoFiltro) || p.EstadoPedido == _estadoFiltro)
+            && (string.IsNullOrWhiteSpace(_busqueda)
+                || p.CodigoPedido.Contains(_busqueda.Trim(), StringComparison.OrdinalIgnoreCase)
+                || p.ClienteNombre.Contains(_busqueda.Trim(), StringComparison.OrdinalIgnoreCase)
+                || p.ClienteTelefono.Contains(_busqueda.Trim(), StringComparison.OrdinalIgnoreCase)))
+        .ToList();
 
     protected override async Task OnInitializedAsync()
     {
@@ -56,13 +399,96 @@
         await CargarAsync();
     }
 
-    private async Task CargarAsync() => _pedidos = await Api.ObtenerPedidosWebAsync();
-
-    private async Task CambiarEstado(int id, string estado)
+    private async Task CargarAsync()
     {
-        if (await Api.ActualizarEstadoPedidoWebAsync(id, estado))
-        {
-            await CargarAsync();
-        }
+        _todosPedidos = await Api.ObtenerPedidosWebAsync();
     }
+
+    private Task FiltrarPorEstadoAsync(string estado)
+    {
+        _estadoFiltro = estado;
+        return Task.CompletedTask;
+    }
+
+    private async Task AbrirDetalleAsync(int idPedido)
+    {
+        _modalError = "";
+        _observacionEstado = "";
+        _nuevoEstadoPago = "";
+        _detalle = await Api.ObtenerDetallePedidoWebAsync(idPedido);
+        if (_detalle is null)
+        {
+            _mensajeOk = false;
+            _mensaje = "No se pudo cargar el detalle del pedido.";
+            return;
+        }
+        _responsableOperativo = Api.CurrentUser?.NombreCompleto ?? "";
+        _recibidoPor = _detalle.ClienteNombre;
+        _nuevoEstado = SiguienteEstadoSugerido(_detalle.EstadoPedido, _detalle.TipoEntrega);
+    }
+
+    private async Task GuardarCambioEstadoAsync()
+    {
+        if (_detalle is null) return;
+        _modalError = "";
+        if (_nuevoEstado == "Cancelado" && string.IsNullOrWhiteSpace(_observacionEstado))
+        {
+            _modalError = "Indica el motivo de la cancelación para dejar registro en la auditoría.";
+            return;
+        }
+        if (_nuevoEstado == "Entregado" && string.IsNullOrWhiteSpace(_recibidoPor))
+        {
+            _modalError = "Indica el nombre de quien recibe el pedido antes de confirmar la entrega.";
+            return;
+        }
+
+        _guardandoEstado = true;
+        var (ok, msg) = await Api.ActualizarEstadoPedidoWebAsync(
+            _detalle.IdPedidoWeb,
+            _nuevoEstado,
+            string.IsNullOrWhiteSpace(_nuevoEstadoPago) ? null : _nuevoEstadoPago,
+            _observacionEstado,
+            _nuevoEstado == "Entregado" ? null : _responsableOperativo,
+            _nuevoEstado == "Entregado" ? _recibidoPor : null
+        );
+        _guardandoEstado = false;
+
+        if (!ok)
+        {
+            _modalError = msg;
+            return;
+        }
+
+        _mensajeOk = true;
+        _mensaje = $"Pedido {_detalle.CodigoPedido}: {msg}";
+        await CargarAsync();
+        await AbrirDetalleAsync(_detalle.IdPedidoWeb);
+    }
+
+    private static string SiguienteEstadoSugerido(string estadoActual, string tipoEntrega) => estadoActual switch
+    {
+        "Nuevo" => "Confirmado",
+        "Confirmado" => "Preparando",
+        "Preparando" => tipoEntrega == "EnvioDomicilio" ? "EnRuta" : "ListoRetiro",
+        "ListoRetiro" or "EnRuta" => "Entregado",
+        _ => "Entregado"
+    };
+
+    private static string EtiquetaEstado(string estado) => estado switch
+    {
+        "ListoRetiro" => "Listo Retiro",
+        "EnRuta" => "En Ruta",
+        _ => estado
+    };
+
+    private static string ClaseBadgeEstado(string estado) => estado switch
+    {
+        "Nuevo" => "badge-warn",
+        "Confirmado" => "badge-info",
+        "Preparando" => "badge-info",
+        "ListoRetiro" or "EnRuta" => "badge-ok",
+        "Entregado" => "badge-ok",
+        "Cancelado" => "badge-danger",
+        _ => "badge-info"
+    };
 }

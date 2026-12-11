@@ -42,6 +42,16 @@
             <i class="bi @(_alertaOk ? "bi-check-circle-fill" : "bi-exclamation-triangle-fill")"></i> @_alerta
         </div>
     }
+    @if (_idCotizacionActiva.HasValue)
+    {
+        <div class="badge badge-info" style="width:100%; padding:8px 12px; display:flex; justify-content:space-between; align-items:center;">
+            <span>
+                <i class="bi bi-file-earmark-text-fill"></i>
+                Cotización <b>@_numCotizacionActiva</b> cargada en PDV — verifica cliente, comprobante (F1–F6) y cobra para marcarla automáticamente como <b>Convertida</b>.
+            </span>
+            <button class="btn" style="padding:2px 8px; font-size:11px;" @onclick="DesvincularCotizacion">Desvincular</button>
+        </div>
+    }
 
     <!-- 2. CUERPO PRINCIPAL LIMPIO: TABLA UPC/CARRITO + MENÚ LATERAL DERECHO -->
     <div class="pos-body-grid">
@@ -908,6 +918,12 @@
     private DotNetObjectReference<Pos>? _dotNetRef;
     private CajaActivaResponseDto? _cajaActiva;
 
+    [SupplyParameterFromQuery(Name = "cotizacionId")]
+    public int? CotizacionId { get; set; }
+
+    private int? _idCotizacionActiva;
+    private string? _numCotizacionActiva;
+
     private string _upcInput = "";
     private ProductoDto? _productoEnCaptura;
     private decimal _cantidadEnCaptura = 1m;
@@ -1080,6 +1096,68 @@
         if (!Api.IsAuthenticated) { Nav.NavigateTo("/login"); return; }
         _cajaActiva = await Api.ObtenerCajaActivaAsync();
         _clientes = await Api.ObtenerClientesAsync();
+        if (CotizacionId.HasValue && CotizacionId.Value > 0)
+        {
+            await CargarCotizacionEnPosAsync(CotizacionId.Value);
+        }
+    }
+
+    private async Task CargarCotizacionEnPosAsync(int idCotizacion)
+    {
+        var cot = await Api.ObtenerDetalleCotizacionAsync(idCotizacion);
+        if (cot is null)
+        {
+            _alertaOk = false;
+            _alerta = "No se pudo cargar la cotización seleccionada en el PDV.";
+            return;
+        }
+        if (cot.Estado != "Activa")
+        {
+            _alertaOk = false;
+            _alerta = $"La cotización {cot.NumCotizacion} está en estado '{cot.Estado}' y no puede facturarse.";
+            return;
+        }
+
+        _carrito.Clear();
+        foreach (var d in cot.Detalles)
+        {
+            var prod = new ProductoDto
+            {
+                IdProducto = d.IdProducto,
+                SkuInterno = d.SkuInterno,
+                CodigoBarras = d.CodigoBarras,
+                Nombre = d.Nombre,
+                UnidadBaseAbrev = d.UnidadBaseAbrev,
+                UnidadEmpaqueNombre = d.UnidadEmpaqueAbrev,
+                CantidadPorEmpaque = d.CantidadPorEmpaque,
+                PrecioDetalle = d.PrecioDetalle,
+                PrecioCaja = d.PrecioCaja,
+                StockActual = d.StockActual,
+                StockDisponible = d.StockDisponible
+            };
+            _carrito.Add(new CartLineItem
+            {
+                Producto = prod,
+                EsModoCaja = string.Equals(d.Presentacion, "Caja", StringComparison.OrdinalIgnoreCase),
+                Cantidad = d.CantidadVendida,
+                Descuento = d.Descuento
+            });
+        }
+
+        _idClienteSeleccionado = cot.IdCliente > 0 ? cot.IdCliente : 1;
+        _clienteLibre = cot.ClienteNombre;
+        _descuentoGlobal = cot.Descuento;
+        _idCotizacionActiva = cot.IdCotizacion;
+        _numCotizacionActiva = cot.NumCotizacion;
+        _tipoDocActivo = _tiposDocumento[0]; // Ticket / Venta por defecto; el cajero puede cambiar a F2/F3
+        _alertaOk = true;
+        _alerta = $"Cotización {cot.NumCotizacion} cargada con {_carrito.Count} artículo(s). Selecciona comprobante y presiona [F10] para cobrar.";
+    }
+
+    private void DesvincularCotizacion()
+    {
+        _idCotizacionActiva = null;
+        _numCotizacionActiva = null;
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -1468,6 +1546,7 @@
                 MontoPagado = _montoRecibido,
                 IdVentaReferencia = _tipoDocActivo.Codigo is "NotaCredito" or "NotaDebito" ? _idVentaReferencia : null,
                 BienTituloRemision = _tipoDocActivo.Codigo == "Remision" ? _bienTituloRemision : null,
+                IdCotizacion = _idCotizacionActiva,
                 Items = snapshotLineas.Select(c => new DetalleVentaRequestDto
                 {
                     IdProducto = c.Producto.IdProducto,
@@ -1539,6 +1618,8 @@
         _carrito.Clear();
         _descuentoGlobal = 0;
         _idVentaReferencia = null;
+        _idCotizacionActiva = null;
+        _numCotizacionActiva = null;
         if (_tipoDocActivo.Codigo is "Ticket" or "Factura")
             _idClienteSeleccionado = 1;
         _cajaActiva = await Api.ObtenerCajaActivaAsync();
@@ -1551,6 +1632,8 @@
         _carrito.Clear();
         _descuentoGlobal = 0;
         _idVentaReferencia = null;
+        _idCotizacionActiva = null;
+        _numCotizacionActiva = null;
         if (_tipoDocActivo.Codigo is "Ticket" or "Factura")
             _idClienteSeleccionado = 1;
         FocusUpc();

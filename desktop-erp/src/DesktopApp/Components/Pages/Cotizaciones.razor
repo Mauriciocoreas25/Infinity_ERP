@@ -5,9 +5,9 @@
 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
     <div>
         <h2 style="margin:0; color:var(--text-main);">Cotizaciones</h2>
-        <span style="font-size:12px; color:var(--text-muted);">Guarda cotizaciones desde el Punto de Venta (F7) y conviértelas a venta en 1 clic</span>
+        <span style="font-size:12px; color:var(--text-muted);">Guarda cotizaciones desde el Punto de Venta (F7) y cárgalas directo al PDV para facturar y cobrar</span>
     </div>
-    <button class="btn" @onclick="CargarAsync">Refrescar</button>
+    <button class="btn" @onclick="CargarAsync"><i class="bi bi-arrow-clockwise"></i> Refrescar</button>
 </div>
 
 @if (!string.IsNullOrWhiteSpace(_mensaje))
@@ -25,7 +25,7 @@
                 <th>Vence</th>
                 <th style="text-align:right;">Total</th>
                 <th>Estado</th>
-                <th>Acción</th>
+                <th>Acciones</th>
             </tr>
         </thead>
         <tbody>
@@ -44,11 +44,14 @@
                     <td>
                         <span class="badge @(c.Estado == "Activa" ? "badge-ok" : (c.Estado == "Convertida" ? "badge-info" : "badge-warn"))">@c.Estado</span>
                     </td>
-                    <td>
+                    <td style="display:flex; gap:6px;">
+                        <button class="btn" style="padding:4px 10px; font-size:12px;" @onclick="() => VerDetalleAsync(c.IdCotizacion)">
+                            <i class="bi bi-eye"></i> Detalle
+                        </button>
                         @if (c.Estado == "Activa")
                         {
-                            <button class="btn btn-primary" style="padding:4px 10px; font-size:12px;" @onclick="() => ConvertirAsync(c)">
-                                Convertir a Venta
+                            <button class="btn btn-primary" style="padding:4px 10px; font-size:12px;" @onclick="() => CargarEnPdv(c)">
+                                <i class="bi bi-cart-check"></i> Cargar en PDV
                             </button>
                         }
                     </td>
@@ -58,8 +61,78 @@
     </table>
 </div>
 
+@if (_detalleSeleccionado is not null)
+{
+    <div class="modal-backdrop">
+        <div class="modal-card" style="width:700px; max-height:90vh; overflow-y:auto;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+                <div>
+                    <h3 style="margin:0;">Cotización <span class="mono">@_detalleSeleccionado.NumCotizacion</span></h3>
+                    <span style="font-size:12px; color:var(--text-muted);">
+                        Cliente: <b>@_detalleSeleccionado.ClienteNombre</b> · Vence: @_detalleSeleccionado.FechaVencimiento.ToString("dd/MM/yyyy")
+                    </span>
+                </div>
+                <button class="btn" @onclick="() => _detalleSeleccionado = null">Cerrar</button>
+            </div>
+
+            @if (!string.IsNullOrWhiteSpace(_detalleSeleccionado.Observaciones))
+            {
+                <div style="font-size:12px; background:#FAF9F5; border:1px solid var(--border-color); border-radius:8px; padding:8px 10px; margin-bottom:10px;">
+                    <b>Observaciones:</b> @_detalleSeleccionado.Observaciones
+                </div>
+            }
+
+            <table class="table" style="margin-bottom:12px;">
+                <thead>
+                    <tr>
+                        <th>SKU</th>
+                        <th>Artículo</th>
+                        <th>Pres.</th>
+                        <th style="text-align:right;">Cant.</th>
+                        <th style="text-align:right;">P. Unit.</th>
+                        <th style="text-align:right;">Subtotal</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var d in _detalleSeleccionado.Detalles)
+                    {
+                        <tr>
+                            <td class="mono" style="white-space:nowrap;">@d.SkuInterno</td>
+                            <td>@d.Nombre</td>
+                            <td><span class="badge badge-info">@d.Presentacion</span></td>
+                            <td class="num" style="text-align:right;">@d.CantidadVendida.ToString("0.###")</td>
+                            <td class="num" style="text-align:right;">$@d.PrecioUnitario.ToString("0.00")</td>
+                            <td class="num" style="text-align:right; font-weight:700;">$@d.Subtotal.ToString("0.00")</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+
+            <div style="display:flex; justify-content:space-between; align-items:center; border-top:1px solid var(--border-color); padding-top:10px;">
+                <div style="font-size:14px; font-weight:800;">
+                    Total Cotizado: <span class="num" style="color:var(--primary);">$@_detalleSeleccionado.Total.ToString("0.00")</span>
+                    @if (_detalleSeleccionado.Descuento > 0)
+                    {
+                        <span style="font-size:11.5px; color:var(--text-muted); font-weight:500;"> (Desc. $@_detalleSeleccionado.Descuento.ToString("0.00"))</span>
+                    }
+                </div>
+                <div style="display:flex; gap:8px;">
+                    <button class="btn" @onclick="() => _detalleSeleccionado = null">Cerrar</button>
+                    @if (_detalleSeleccionado.Estado == "Activa")
+                    {
+                        <button class="btn btn-primary" @onclick="() => CargarEnPdvId(_detalleSeleccionado.IdCotizacion)">
+                            <i class="bi bi-cart-check"></i> Enviar a Punto de Venta
+                        </button>
+                    }
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
 @code {
     private List<CotizacionResumenDto> _cotizaciones = new();
+    private CotizacionDetalleDto? _detalleSeleccionado;
     private string _mensaje = "";
 
     protected override async Task OnInitializedAsync()
@@ -70,10 +143,17 @@
 
     private async Task CargarAsync() => _cotizaciones = await Api.ObtenerCotizacionesAsync();
 
-    private async Task ConvertirAsync(CotizacionResumenDto cot)
+    private async Task VerDetalleAsync(int idCotizacion)
     {
-        var (ok, msg) = await Api.ConvertirCotizacionAsync(cot.IdCotizacion, "Efectivo", cot.Total);
-        _mensaje = msg;
-        if (ok) await CargarAsync();
+        _detalleSeleccionado = await Api.ObtenerDetalleCotizacionAsync(idCotizacion);
+        if (_detalleSeleccionado is null)
+            _mensaje = "No se pudo cargar el detalle de la cotización.";
+    }
+
+    private void CargarEnPdv(CotizacionResumenDto cot) => CargarEnPdvId(cot.IdCotizacion);
+
+    private void CargarEnPdvId(int idCotizacion)
+    {
+        Nav.NavigateTo($"/pos?cotizacionId={idCotizacion}");
     }
 }

@@ -15,6 +15,7 @@ from app.models.models import (
     Cliente,
     ConfiguracionNegocio,
     CorteCaja,
+    Cotizacion,
     CuentaPorCobrar,
     DetalleVenta,
     KardexInventario,
@@ -626,6 +627,24 @@ def _procesar_venta_interna(
             {"num_comprobante": num_comp, "tipo": payload.tipo_comprobante, "descuento_total": str(descuento_total)},
             ip_origen=ip_origen,
         )
+
+    if payload.id_cotizacion:
+        cot = lock_query(
+            db.query(Cotizacion).filter(Cotizacion.id_cotizacion == payload.id_cotizacion),
+            db,
+        ).first()
+        if cot and cot.estado == "Activa":
+            cot.estado = "Convertida"
+            cot.id_venta_generada = venta.id_venta
+            registrar_auditoria(
+                db,
+                user,
+                "CONVERTIR_COTIZACION_POS",
+                "Cotizacion",
+                cot.id_cotizacion,
+                {"num_cotizacion": cot.num_cotizacion, "id_venta": venta.id_venta, "num_comprobante": num_comp},
+                ip_origen=ip_origen,
+            )
 
     db.flush()
     transmitir_dte_si_habilitado(db, venta)

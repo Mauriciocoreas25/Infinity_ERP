@@ -65,7 +65,7 @@ else
                     </NavLink>
                 }
                 <NavLink class="nav-link" href="/pos">
-                    <i class="bi bi-cash-register"></i><span>Punto de Venta</span>
+                    <i class="bi bi-upc-scan"></i><span>Punto de Venta</span>
                 </NavLink>
                 <NavLink class="nav-link" href="/ventas">
                     <i class="bi bi-receipt-cutoff"></i><span>Historial de Ventas</span>
@@ -126,7 +126,14 @@ else
 }
 
 @code {
-    private bool EsPantallaPos => Nav.Uri.TrimEnd('/').EndsWith("/pos", StringComparison.OrdinalIgnoreCase);
+    private bool EsPantallaPos
+    {
+        get
+        {
+            var path = Uri.TryCreate(Nav.Uri, UriKind.Absolute, out var u) ? u.AbsolutePath : Nav.Uri;
+            return path.TrimEnd('/').EndsWith("/pos", StringComparison.OrdinalIgnoreCase);
+        }
+    }
 
     private string InicialesUsuario
     {

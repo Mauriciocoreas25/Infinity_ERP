@@ -2,58 +2,90 @@
 @inject ApiClientService Api
 @inject NavigationManager Nav
 
-<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+<div class="sap-page-header">
     <div>
         <h2 style="margin:0; color:var(--text-main);">Conteos Físicos de Inventario y Mermas</h2>
-        <span style="font-size:12px; color:var(--text-muted);">Control de existencias físicas y registro de averías</span>
+        <span style="font-size:12.5px; color:var(--text-muted);">Control de existencias físicas y registro detallado de mermas / averías</span>
     </div>
-    <button class="btn" @onclick="CargarAsync">Refrescar</button>
+    <button class="btn" @onclick="CargarAsync"><i class="bi bi-arrow-clockwise"></i> Refrescar</button>
 </div>
 
 @if (!string.IsNullOrWhiteSpace(_mensaje))
 {
-    <div class="badge badge-info" style="width:100%; padding:10px; border-radius:8px; margin-bottom:12px;">@_mensaje</div>
+    <div class="badge badge-info" style="width:100%; padding:10px 14px; border-radius:8px; margin-bottom:14px;">@_mensaje</div>
 }
 
-<div style="display:grid; grid-template-columns:1fr 1fr; gap:16px; margin-bottom:16px;">
-    <!-- Iniciar Conteo y Escaneo Rápido -->
+<div style="display:flex; flex-direction:column; gap:18px;">
+    <!-- SECCIÓN 1 (ARRIBA, ANCHO COMPLETO): SESIONES DE CONTEO FÍSICO -->
     <div class="card">
-        <h3 style="margin:0 0 10px;">Sesiones de Conteo Físico</h3>
-        <div style="display:flex; gap:8px; margin-bottom:12px;">
-            <input class="input" @bind="_descConteo" placeholder="Ej. Conteo Pasillo Clavos y Tornillería" />
-            <button class="btn btn-primary" @onclick="IniciarConteoAsync">Iniciar</button>
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:12px;">
+            <div>
+                <h3 style="margin:0;">Sesiones de Conteo Físico</h3>
+                <span style="font-size:12px; color:var(--text-muted);">Inicia una auditoría, escanea existencias reales y aplica ajustes al Kardex</span>
+            </div>
+            <div style="display:flex; gap:8px; align-items:center; flex:1; max-width:480px;">
+                <input class="input" @bind="_descConteo" placeholder="Ej. Conteo Pasillo Clavos y Tornillería" />
+                <button class="btn btn-primary" style="white-space:nowrap;" @onclick="IniciarConteoAsync">
+                    <i class="bi bi-play-fill"></i> Iniciar Conteo
+                </button>
+            </div>
         </div>
 
         @if (_sesionActiva is not null)
         {
-            <div style="background:var(--input-bg); border:1px solid var(--border-strong); border-radius:8px; padding:10px; margin-bottom:12px;">
-                <div style="font-weight:700; margin-bottom:6px;">Escaneando en: <span class="mono">@_sesionActiva.CodigoConteo</span></div>
-                <div style="display:grid; grid-template-columns:1fr 100px auto; gap:6px;">
-                    <input class="input mono" @bind="_skuScan" placeholder="SKU (ej. FLC-000001)" />
-                    <input class="input num" type="number" step="0.5" @bind="_cantFisica" />
-                    <button class="btn btn-primary" @onclick="RegistrarEscaneoAsync">Contar</button>
+            <div style="background:var(--input-bg); border:1px solid var(--border-strong); border-radius:8px; padding:12px; margin-bottom:14px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                    <div style="font-weight:700;">Escaneando en sesión activa: <span class="mono">@_sesionActiva.CodigoConteo</span> — @_sesionActiva.Descripcion</div>
+                    <button class="btn" style="padding:3px 9px; font-size:11px;" @onclick="() => _sesionActiva = null">Ocultar escaneo</button>
+                </div>
+                <div style="display:grid; grid-template-columns:1fr 140px auto; gap:8px;">
+                    <input class="input mono" @bind="_skuScan" placeholder="SKU o código de barras (ej. FLC-000001)" />
+                    <input class="input num" type="number" step="0.5" min="0" @bind="_cantFisica" placeholder="Cantidad física" />
+                    <button class="btn btn-primary" @onclick="RegistrarEscaneoAsync">Registrar Conteo</button>
                 </div>
             </div>
         }
 
         <table class="table">
-            <thead><tr><th>Código</th><th>Estado</th><th style="text-align:right;">Ítems</th><th style="text-align:right;">Faltante $</th><th></th></tr></thead>
+            <thead>
+                <tr>
+                    <th style="width:155px;">Código</th>
+                    <th>Descripción</th>
+                    <th>Categoría</th>
+                    <th style="width:110px;">Estado</th>
+                    <th style="text-align:right; width:90px;">Ítems</th>
+                    <th style="text-align:right; width:115px;">Faltante $</th>
+                    <th style="text-align:right; width:115px;">Sobrante $</th>
+                    <th style="width:160px;">Acciones</th>
+                </tr>
+            </thead>
             <tbody>
+                @if (_conteos.Count == 0)
+                {
+                    <tr><td colspan="8" style="text-align:center; padding:20px; color:var(--text-muted);">No hay sesiones de conteo registradas todavía.</td></tr>
+                }
                 @foreach (var s in _conteos)
                 {
                     <tr>
-                        <td class="mono">@s.CodigoConteo</td>
+                        <td class="mono" style="font-weight:700; white-space:nowrap;">@s.CodigoConteo</td>
+                        <td>@s.Descripcion</td>
+                        <td style="font-size:12px; color:var(--text-muted);">@s.Categoria</td>
                         <td><span class="badge @(s.Estado == "Aplicada" ? "badge-ok" : "badge-warn")">@s.Estado</span></td>
                         <td class="num" style="text-align:right;">@s.TotalItemsAuditados</td>
-                        <td class="num" style="text-align:right; color:var(--danger-text);">$@s.TotalFaltanteDinero.ToString("0.00")</td>
-                        <td style="display:flex; gap:4px;">
+                        <td class="num" style="text-align:right; color:var(--danger-text); font-weight:700;">$@s.TotalFaltanteDinero.ToString("0.00")</td>
+                        <td class="num" style="text-align:right; color:var(--primary); font-weight:700;">$@s.TotalSobranteDinero.ToString("0.00")</td>
+                        <td style="display:flex; gap:6px;">
                             @if (s.Estado == "Abierta")
                             {
-                                <button class="btn" style="padding:3px 7px; font-size:11px;" @onclick="() => _sesionActiva = s">Escanear</button>
+                                <button class="btn" style="padding:4px 9px; font-size:11.5px;" @onclick="() => _sesionActiva = s">Escanear</button>
                                 @if (Api.CurrentUser?.Rol == "Admin")
                                 {
-                                    <button class="btn btn-primary" style="padding:3px 7px; font-size:11px;" @onclick="() => AplicarAjusteAsync(s.IdSesionConteo)">Aplicar</button>
+                                    <button class="btn btn-primary" style="padding:4px 9px; font-size:11.5px;" @onclick="() => AplicarAjusteAsync(s.IdSesionConteo)">Aplicar</button>
                                 }
+                            }
+                            else
+                            {
+                                <span style="font-size:11.5px; color:var(--text-muted);">Finalizada</span>
                             }
                         </td>
                     </tr>
@@ -62,42 +94,76 @@
         </table>
     </div>
 
-    <!-- Mermas y Averías -->
+    <!-- SECCIÓN 2 (ABAJO, ANCHO COMPLETO): DESCARGO DE MERMAS / AVERÍAS -->
     <div class="card">
-        <h3 style="margin:0 0 10px;">Descargo de Mermas / Averías</h3>
+        <div style="margin-bottom:12px;">
+            <h3 style="margin:0;">Descargo de Mermas / Averías</h3>
+            <span style="font-size:12px; color:var(--text-muted);">Descuenta existencias dañadas, vencidas, consumo interno o extravíos dejando registro automático en Kardex</span>
+        </div>
+
         @if (Api.CurrentUser?.Rol == "Admin")
         {
-            <div style="display:flex; flex-direction:column; gap:8px; margin-bottom:12px;">
-                <select class="input" @bind="_mermaProdId">
-                    @foreach (var p in _productos)
-                    {
-                        <option value="@p.IdProducto">@p.SkuInterno — @p.Nombre (Stock: @p.StockActual.ToString("0.##"))</option>
-                    }
-                </select>
-                <div style="display:grid; grid-template-columns:110px 1fr; gap:8px;">
-                    <input class="input num" type="number" step="0.5" min="0.001" @bind="_mermaCant" />
-                    <select class="input" @bind="_mermaTipo">
-                        <option value="Averia">Avería / Daño</option>
-                        <option value="Vencimiento">Vencimiento</option>
-                        <option value="ConsumoInterno">Consumo Interno</option>
-                        <option value="RoboExtravio">Robo / Extravío</option>
-                    </select>
+            <div style="background:#FAF9F5; border:1px solid var(--border-color); border-radius:10px; padding:12px; margin-bottom:14px;">
+                <div style="display:grid; grid-template-columns:2fr 120px 190px; gap:10px; margin-bottom:10px;">
+                    <div>
+                        <label style="font-size:11px; font-weight:700; color:var(--text-muted); display:block; margin-bottom:3px;">PRODUCTO *</label>
+                        <select class="input" @bind="_mermaProdId">
+                            @foreach (var p in _productos)
+                            {
+                                <option value="@p.IdProducto">@p.SkuInterno — @p.Nombre (Stock: @p.StockActual.ToString("0.##") @p.UnidadBaseAbrev)</option>
+                            }
+                        </select>
+                    </div>
+                    <div>
+                        <label style="font-size:11px; font-weight:700; color:var(--text-muted); display:block; margin-bottom:3px;">CANTIDAD *</label>
+                        <input class="input num" type="number" step="0.5" min="0.001" @bind="_mermaCant" />
+                    </div>
+                    <div>
+                        <label style="font-size:11px; font-weight:700; color:var(--text-muted); display:block; margin-bottom:3px;">TIPO DE DESCARGO</label>
+                        <select class="input" @bind="_mermaTipo">
+                            <option value="Averia">Avería / Daño</option>
+                            <option value="Vencimiento">Vencimiento</option>
+                            <option value="ConsumoInterno">Consumo Interno</option>
+                            <option value="RoboExtravio">Robo / Extravío</option>
+                        </select>
+                    </div>
                 </div>
-                <input class="input" @bind="_mermaMotivo" placeholder="Motivo detallado del descargo..." />
-                <button class="btn btn-danger" @onclick="RegistrarMermaAsync">Registrar Merma y Descontar Stock</button>
+                <div style="display:flex; gap:10px; align-items:center;">
+                    <input class="input" style="flex:1;" @bind="_mermaMotivo" placeholder="Motivo detallado del descargo (ej. bolsa rota en descarga, humedad en bodega)..." />
+                    <button class="btn btn-danger" style="white-space:nowrap;" @onclick="RegistrarMermaAsync">
+                        <i class="bi bi-box-arrow-down"></i> Registrar Merma y Descontar Stock
+                    </button>
+                </div>
             </div>
         }
+
         <table class="table">
-            <thead><tr><th>SKU</th><th>Producto</th><th style="text-align:right;">Cant.</th><th style="text-align:right;">Costo $</th><th>Tipo</th></tr></thead>
+            <thead>
+                <tr>
+                    <th style="width:135px;">Fecha / Hora</th>
+                    <th style="width:125px;">SKU</th>
+                    <th>Producto</th>
+                    <th style="text-align:right; width:85px;">Cantidad</th>
+                    <th style="text-align:right; width:105px;">Costo $</th>
+                    <th style="width:135px;">Tipo</th>
+                    <th>Motivo</th>
+                </tr>
+            </thead>
             <tbody>
+                @if (_mermas.Count == 0)
+                {
+                    <tr><td colspan="7" style="text-align:center; padding:20px; color:var(--text-muted);">No hay mermas o averías registradas todavía.</td></tr>
+                }
                 @foreach (var m in _mermas)
                 {
                     <tr>
-                        <td class="mono">@m.Sku</td>
-                        <td>@m.Producto</td>
+                        <td class="mono" style="font-size:12px; white-space:nowrap;">@m.FechaHora.ToString("dd/MM/yyyy HH:mm")</td>
+                        <td class="mono" style="font-weight:700; white-space:nowrap;">@m.Sku</td>
+                        <td style="font-weight:600;">@m.Producto</td>
                         <td class="num" style="text-align:right;">@m.Cantidad.ToString("0.###")</td>
-                        <td class="num" style="text-align:right; color:var(--danger-text);">$@m.CostoTotal.ToString("0.00")</td>
+                        <td class="num" style="text-align:right; color:var(--danger-text); font-weight:700;">$@m.CostoTotal.ToString("0.00")</td>
                         <td><span class="badge badge-warn">@m.Tipo</span></td>
+                        <td style="font-size:12px; color:var(--text-muted);">@m.Motivo</td>
                     </tr>
                 }
             </tbody>
