@@ -420,7 +420,7 @@
                 {
                     <div>
                         <label style="font-size:12px; font-weight:700;">Nombre del Cliente / Obra</label>
-                        <input id="cobro-recibido-input" class="input" @bind="_clienteLibre" @onkeydown="OnCobroKeyDown" />
+                        <input id="cobro-recibido-input" class="input" @bind="_clienteLibre" @bind:event="oninput" @onkeydown="OnCobroKeyDown" />
                     </div>
                 }
                 else
@@ -521,7 +521,7 @@
                                     ? "Anticipo / Prima recibida hoy ($) — El resto pasa a CxC"
                                     : "Efectivo / Monto Recibido ($) — Presiona Enter para Previsualizar")
                             </label>
-                            <input id="cobro-recibido-input" class="input num" style="font-size:20px; font-weight:800;" type="number" step="0.25" min="0" @bind="_montoRecibido" @onkeydown="OnCobroKeyDown" />
+                            <input id="cobro-recibido-input" class="input num" style="font-size:20px; font-weight:800;" type="number" step="0.25" min="0" @bind="_montoRecibido" @bind:event="oninput" @onkeydown="OnCobroKeyDown" />
                         </div>
                         <div style="display:flex; gap:6px; flex-wrap:wrap;">
                             @if (_tipoDocActivo.Codigo == "Anticipo")
@@ -961,7 +961,7 @@
             <div style="display:flex; flex-direction:column; gap:10px;">
                 <div>
                     <label style="font-size:12px; font-weight:700;">Fondo Inicial en Efectivo ($)</label>
-                    <input id="apertura-fondo-input" class="input num" style="font-size:20px; font-weight:800;" type="number" step="1" min="0" @bind="_fondoInicialApertura" @onkeydown="OnAperturaKeyDown" />
+                    <input id="apertura-fondo-input" class="input num" style="font-size:20px; font-weight:800;" type="number" step="1" min="0" @bind="_fondoInicialApertura" @bind:event="oninput" @onkeydown="OnAperturaKeyDown" />
                 </div>
                 <div style="display:flex; justify-content:flex-end; gap:8px;">
                     <button class="btn" @onclick="() => { _mostrarAperturaTurno = false; _continuarCobroTrasApertura = false; FocusUpc(); }">Cancelar [Esc]</button>
