@@ -284,12 +284,16 @@ def run_e2e():
         assert dte_json["resumen"]["tributos"][0]["codigo"] == "20"
         print("[OK] 8. Registro Web + Aislamiento JWT + Pedido CCF autenticado + Anti-IDOR + JSON DTE Hacienda (03)")
 
-        # 9. Corte X y Corte Z
+        # 9. Corte X y Corte Z (con desglose estandarizado por documento, DTE y movimientos)
         r_x = client.get("/api/v1/caja/resumen-x", headers=admin_headers)
-        assert float(r_x.json()["efectivo_esperado"]) == 128.88, r_x.json()
+        cx = r_x.json()
+        assert float(cx["efectivo_esperado"]) == 128.88, cx
+        assert isinstance(cx["desglose_documentos"], list) and any(d["tipo"] == "Ticket" and d["cantidad"] >= 2 for d in cx["desglose_documentos"])
+        assert cx["desglose_dte"] is not None and isinstance(cx["movimientos_detalle"], list)
         r_z = client.post("/api/v1/caja/cerrar-z", json={"monto_fisico_contado": "128.88"}, headers=admin_headers)
         assert r_z.status_code == 200 and float(r_z.json()["diferencia"]) == 0.00
-        print("[OK] 9. Corte X y Corte Z cuadrados exactos ($128.88, diferencia $0.00)")
+        assert r_z.json()["resumen"] is not None and r_z.json()["resumen"]["estado"] == "Cerrada"
+        print("[OK] 9. Corte X y Corte Z detallados y cuadrados exactos ($128.88, diferencia $0.00)")
 
         # 10. Conteo físico -> Escaneo -> Ajuste perpetuo Admin
         r_cnt = client.post("/api/v1/conteos/iniciar", json={"descripcion": "Conteo Pasillo Clavos"}, headers=admin_headers)
@@ -313,6 +317,7 @@ def run_e2e():
             headers=admin_headers,
         )
         assert r_mrm.status_code == 201 and float(r_mrm.json()["stock_restante"]) == 98.0
+        assert r_mrm.json()["codigo_merma"].startswith("MRM-") and r_mrm.json()["sku"] == "FLC-000001"
         print("[OK] 11. Merma / Avería registrada con costo real y descuento en Kardex")
 
         # 12. Cliente con crédito + Venta al Crédito + Abono CxC (y A-07: exige caja abierta y bloquea bypass notas)

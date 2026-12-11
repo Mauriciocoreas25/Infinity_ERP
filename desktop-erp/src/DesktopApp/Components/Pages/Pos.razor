@@ -824,22 +824,93 @@
 {
     var c = _cajaActiva.Corte;
     <div class="modal-backdrop">
-        <div class="modal-card">
-            <h3 style="margin:0 0 10px;">Corte X — Resumen Parcial (Turno #@c.IdCorte)</h3>
-            <div class="ticket-preview-paper">
-                <div style="display:flex; justify-content:space-between;"><span>Fondo Inicial:</span><span>$@c.MontoInicial.ToString("0.00")</span></div>
-                <div style="display:flex; justify-content:space-between;"><span>Ventas Efectivo (@c.CantidadVentas):</span><span>$@c.TotalVentasEfectivo.ToString("0.00")</span></div>
-                <div style="display:flex; justify-content:space-between;"><span>Ventas Tarjeta:</span><span>$@c.TotalVentasTarjeta.ToString("0.00")</span></div>
-                <div style="display:flex; justify-content:space-between;"><span>Ventas Transferencia:</span><span>$@c.TotalVentasTransferencia.ToString("0.00")</span></div>
-                <div style="display:flex; justify-content:space-between;"><span>Ingresos Manuales:</span><span>+$@c.IngresosManuales.ToString("0.00")</span></div>
-                <div style="display:flex; justify-content:space-between;"><span>Retiros / Gastos:</span><span>-$@c.EgresosManuales.ToString("0.00")</span></div>
+        <div class="modal-card" style="width:520px; max-height:92vh; overflow-y:auto;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+                <h3 style="margin:0;">Corte X — Arqueo Parcial (Turno #@c.IdCorte)</h3>
+                <button class="btn" @onclick="() => { _mostrarCorteX = false; FocusUpc(); }">Cerrar [Esc]</button>
+            </div>
+            <div class="ticket-preview-paper" style="font-size:11.5px; line-height:1.45;">
+                <div style="text-align:center; font-weight:800; font-size:13px;">FERRETERÍA LA CARMENZA</div>
+                <div style="text-align:center; font-weight:700; margin-bottom:4px;">CORTE X — ARQUEO PARCIAL</div>
+                <div style="display:flex; justify-content:space-between;"><span>Turno #@c.IdCorte · @(c.Cajero ?? Api.CurrentUser?.NombreCompleto)</span><span>@ThermalPrintService.ConvertirAHoraElSalvador(null).ToString("dd/MM/yyyy HH:mm")</span></div>
+                <hr style="border:none; border-top:1px solid #333; margin:6px 0;" />
+
+                <div style="font-weight:800; margin-bottom:3px;">DOCUMENTOS DEL TURNO</div>
+                @foreach (var d in c.DesgloseDocumentos)
+                {
+                    var sg = d.Tipo == "NotaCredito" ? "-" : "";
+                    <div style="display:flex; justify-content:space-between;">
+                        <span>@d.Etiqueta (<b>@d.Cantidad</b>)</span>
+                        <span class="mono">@sg$@d.Total.ToString("0.00")</span>
+                    </div>
+                    @if (d.Cantidad > 0 && !string.IsNullOrWhiteSpace(d.RangoDel))
+                    {
+                        <div class="mono" style="font-size:10px; color:#555; padding-left:8px;">
+                            @(d.RangoDel == d.RangoAl ? $"Folio: {d.RangoDel}" : $"Del {d.RangoDel} al {d.RangoAl}")
+                        </div>
+                    }
+                }
                 <hr style="border:none; border-top:1px dashed #78716C; margin:6px 0;" />
+                <div style="display:flex; justify-content:space-between;"><span>Docs. Válidos: <b>@c.CantidadVentas</b> · Anulados: <b>@c.CantidadAnuladas</b></span><span>IVA: <b>$@c.IvaTotal.ToString("0.00")</b></span></div>
+                <div style="display:flex; justify-content:space-between; font-weight:800;"><span>VENTA NETA DEL TURNO:</span><span class="mono">$@c.TotalVentasNeto.ToString("0.00")</span></div>
+
+                @if (c.DesgloseDte is not null)
+                {
+                    <div style="font-size:10.5px; color:#444; margin-top:3px;">
+                        DTE MH: Sellados <b>@c.DesgloseDte.Procesados</b> · Contingencia <b>@c.DesgloseDte.Contingencia</b> · Rechazados <b>@c.DesgloseDte.Rechazados</b>
+                    </div>
+                }
+
+                <hr style="border:none; border-top:1px solid #333; margin:6px 0;" />
+                <div style="font-weight:800; margin-bottom:3px;">FORMAS DE PAGO Y MOVIMIENTOS</div>
+                <div style="display:flex; justify-content:space-between;"><span>(+) Fondo Inicial:</span><span class="mono">$@c.MontoInicial.ToString("0.00")</span></div>
+                <div style="display:flex; justify-content:space-between;"><span>(+) Ventas Efectivo:</span><span class="mono">$@c.TotalVentasEfectivo.ToString("0.00")</span></div>
+                <div style="display:flex; justify-content:space-between;"><span>Ventas Tarjeta / Wompi:</span><span class="mono">$@c.TotalVentasTarjeta.ToString("0.00")</span></div>
+                <div style="display:flex; justify-content:space-between;"><span>Ventas Transferencia:</span><span class="mono">$@c.TotalVentasTransferencia.ToString("0.00")</span></div>
+                @if (c.TotalVentasCredito > 0)
+                {
+                    <div style="display:flex; justify-content:space-between;"><span>Ventas al Crédito (CxC):</span><span class="mono">$@c.TotalVentasCredito.ToString("0.00")</span></div>
+                }
+                @if (c.AbonosCxcCantidad > 0)
+                {
+                    <div style="display:flex; justify-content:space-between;"><span>(+) Abonos CxC Efectivo (@c.AbonosCxcCantidad):</span><span class="mono">+$@c.AbonosCxcEfectivo.ToString("0.00")</span></div>
+                }
+                <div style="display:flex; justify-content:space-between;"><span>(+) Ingresos Sencillo:</span><span class="mono">+$@c.IngresosManuales.ToString("0.00")</span></div>
+                <div style="display:flex; justify-content:space-between;"><span>(-) Retiros a Bóveda:</span><span class="mono">-$@c.RetirosTotal.ToString("0.00")</span></div>
+                <div style="display:flex; justify-content:space-between;"><span>(-) Gastos / Otros Egresos:</span><span class="mono">-$@((c.GastosTotal + c.EgresosOtrosTotal).ToString("0.00"))</span></div>
+
+                @if (c.MovimientosDetalle.Count > 0)
+                {
+                    <hr style="border:none; border-top:1px dashed #78716C; margin:6px 0;" />
+                    <div style="font-weight:800; margin-bottom:2px;">DETALLE DE RETIROS / GASTOS / INGRESOS (@c.MovimientosDetalle.Count)</div>
+                    @foreach (var m in c.MovimientosDetalle)
+                    {
+                        var sgM = m.Tipo == "Ingreso" ? "+" : "-";
+                        <div style="display:flex; justify-content:space-between; font-size:10.5px;">
+                            <span>@ThermalPrintService.ConvertirAHoraElSalvador(m.FechaHora).ToString("HH:mm") [@m.Tipo] @m.Motivo</span>
+                            <span class="mono" style="font-weight:700;">@sgM$@m.Monto.ToString("0.00")</span>
+                        </div>
+                    }
+                }
+
+                @if (c.CantidadMermasTurno > 0)
+                {
+                    <div style="display:flex; justify-content:space-between; font-size:10.5px; margin-top:4px; color:#991B1B;">
+                        <span>Mermas registradas en turno (@c.CantidadMermasTurno):</span>
+                        <span class="mono">$@c.CostoMermasTurno.ToString("0.00")</span>
+                    </div>
+                }
+
+                <hr style="border:none; border-top:1px solid #333; margin:6px 0;" />
                 <div style="display:flex; justify-content:space-between; font-size:15px; font-weight:800;">
-                    <span>EFECTIVO EN GAVETA:</span><span>$@c.EfectivoEsperado.ToString("0.00")</span>
+                    <span>EFECTIVO ESPERADO EN GAVETA:</span><span class="mono">$@c.EfectivoEsperado.ToString("0.00")</span>
                 </div>
             </div>
             <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:12px;">
-                <button class="btn btn-primary" @onclick="() => { _mostrarCorteX = false; FocusUpc(); }">Cerrar [Esc]</button>
+                <button class="btn" @onclick="() => { _mostrarCorteX = false; FocusUpc(); }">Cerrar [Esc]</button>
+                <button class="btn btn-primary" @onclick="ImprimirCorteXActual">
+                    <i class="bi bi-printer"></i> Imprimir Corte X (80mm)
+                </button>
             </div>
         </div>
     </div>
@@ -872,28 +943,46 @@
 @if (_mostrarCorteZ && _cajaActiva?.Corte is not null)
 {
     var cz = _cajaActiva.Corte;
+    var difZ = _montoFisicoZ - cz.EfectivoEsperado;
     <div class="modal-backdrop">
-        <div class="modal-card">
+        <div class="modal-card" style="width:520px; max-height:92vh; overflow-y:auto;">
             <h3 style="margin:0 0 8px; color:var(--danger-text);">Corte Z — Cierre Definitivo (Turno #@cz.IdCorte)</h3>
-            <div class="ticket-preview-paper" style="margin-bottom:10px;">
-                <div style="display:flex; justify-content:space-between;"><span>Fondo Inicial:</span><span>$@cz.MontoInicial.ToString("0.00")</span></div>
-                <div style="display:flex; justify-content:space-between;"><span>Ventas Efectivo:</span><span>$@cz.TotalVentasEfectivo.ToString("0.00")</span></div>
-                <div style="display:flex; justify-content:space-between;"><span>Ingresos / Retiros:</span><span>+$@cz.IngresosManuales.ToString("0.00") / -$@cz.EgresosManuales.ToString("0.00")</span></div>
-                <div style="display:flex; justify-content:space-between; font-weight:800; margin-top:4px;">
-                    <span>EFECTIVO ESPERADO:</span><span>$@cz.EfectivoEsperado.ToString("0.00")</span>
+            <div class="ticket-preview-paper" style="margin-bottom:10px; font-size:11.5px; line-height:1.45;">
+                <div style="font-weight:800; margin-bottom:3px;">DOCUMENTOS DEL DÍA (@cz.CantidadVentas válidos · @cz.CantidadAnuladas anulados)</div>
+                @foreach (var d in cz.DesgloseDocumentos)
+                {
+                    var sg = d.Tipo == "NotaCredito" ? "-" : "";
+                    <div style="display:flex; justify-content:space-between;">
+                        <span>@d.Etiqueta (<b>@d.Cantidad</b>)</span>
+                        <span class="mono">@sg$@d.Total.ToString("0.00")</span>
+                    </div>
+                }
+                <hr style="border:none; border-top:1px dashed #78716C; margin:6px 0;" />
+                <div style="display:flex; justify-content:space-between;"><span>(+) Fondo Inicial:</span><span class="mono">$@cz.MontoInicial.ToString("0.00")</span></div>
+                <div style="display:flex; justify-content:space-between;"><span>(+) Ventas Efectivo:</span><span class="mono">$@cz.TotalVentasEfectivo.ToString("0.00")</span></div>
+                <div style="display:flex; justify-content:space-between;"><span>Tarjeta / Transf.:</span><span class="mono">$@((cz.TotalVentasTarjeta + cz.TotalVentasTransferencia).ToString("0.00"))</span></div>
+                @if (cz.AbonosCxcCantidad > 0)
+                {
+                    <div style="display:flex; justify-content:space-between;"><span>(+) Abonos CxC Efectivo (@cz.AbonosCxcCantidad):</span><span class="mono">+$@cz.AbonosCxcEfectivo.ToString("0.00")</span></div>
+                }
+                <div style="display:flex; justify-content:space-between;"><span>(+) Ingresos / (-) Retiros y Gastos:</span><span class="mono">+$@cz.IngresosManuales.ToString("0.00") / -$@cz.EgresosManuales.ToString("0.00")</span></div>
+                <div style="display:flex; justify-content:space-between; font-weight:800; font-size:14px; margin-top:4px;">
+                    <span>EFECTIVO ESPERADO:</span><span class="mono">$@cz.EfectivoEsperado.ToString("0.00")</span>
                 </div>
             </div>
             <label style="font-size:12px; font-weight:700;">Efectivo Físico Contado en Gaveta ($)</label>
             <input class="input num" style="font-size:18px; font-weight:800; margin:6px 0;" type="number" step="0.01" @bind="_montoFisicoZ" />
             <div style="margin-bottom:12px; font-weight:700;">
-                Diferencia:
-                <span class="num" style="color:@((_montoFisicoZ - cz.EfectivoEsperado) == 0 ? "var(--primary)" : "var(--danger-text)")">
-                    $@((_montoFisicoZ - cz.EfectivoEsperado).ToString("+0.00;-0.00;0.00"))
+                Diferencia (@(difZ == 0 ? "CUADRADO" : (difZ > 0 ? "SOBRANTE" : "FALTANTE"))):
+                <span class="num" style="color:@(difZ == 0 ? "var(--primary)" : "var(--danger-text)")">
+                    $@difZ.ToString("+0.00;-0.00;0.00")
                 </span>
             </div>
             <div style="display:flex; justify-content:flex-end; gap:8px;">
                 <button class="btn" @onclick="() => { _mostrarCorteZ = false; FocusUpc(); }">Cancelar [Esc]</button>
-                <button class="btn btn-danger" @onclick="ConfirmarCorteZAsync">Confirmar Cierre Corte Z</button>
+                <button class="btn btn-danger" @onclick="ConfirmarCorteZAsync">
+                    <i class="bi bi-printer"></i> Confirmar e Imprimir Corte Z
+                </button>
             </div>
         </div>
     </div>
@@ -1429,13 +1518,27 @@
 
     private async Task ConfirmarAperturaTurnoAsync()
     {
-        var (ok, msg) = await Api.AbrirCajaAsync(_fondoInicialApertura);
+        var (ok, corteAbierto, msg) = await Api.AbrirCajaAsync(_fondoInicialApertura);
         _alertaOk = ok;
         _alerta = msg;
         if (!ok) return;
 
         _mostrarAperturaTurno = false;
         _cajaActiva = await Api.ObtenerCajaActivaAsync();
+        var cortePrint = corteAbierto ?? _cajaActiva?.Corte;
+        if (cortePrint is not null)
+        {
+            try
+            {
+                Printer.ImprimirComprobanteAperturaCaja(cortePrint, Api.CurrentUser?.NombreCompleto ?? "Caja");
+                _alerta = $"{msg} · Comprobante impreso, papel cortado y gaveta abierta (Turno #{cortePrint.IdCorte}).";
+            }
+            catch (Exception ex)
+            {
+                Printer.AbrirGaveta();
+                _alerta = $"{msg} · Impresora no disponible ({ex.Message}).";
+            }
+        }
 
         if (_continuarCobroTrasApertura && _carrito.Count > 0)
         {
@@ -1468,15 +1571,53 @@
 
     private async Task ConfirmarCorteZAsync()
     {
-        var (ok, msg) = await Api.CerrarCajaZAsync(_montoFisicoZ);
+        var cortePrevio = _cajaActiva?.Corte;
+        var (ok, cierre, msg) = await Api.CerrarCajaZAsync(_montoFisicoZ);
         _alertaOk = ok;
         _alerta = msg;
         if (ok)
         {
             _mostrarCorteZ = false;
+            var corteParaImprimir = cierre?.Resumen ?? cortePrevio;
+            if (corteParaImprimir is not null)
+            {
+                try
+                {
+                    Printer.ImprimirCorteCaja(
+                        corteParaImprimir,
+                        "Z",
+                        Api.CurrentUser?.NombreCompleto ?? "Caja",
+                        cierre?.MontoFisicoContado ?? _montoFisicoZ,
+                        cierre?.Diferencia ?? (_montoFisicoZ - corteParaImprimir.EfectivoEsperado));
+                    _alerta = $"{msg} · Corte Z impreso, papel cortado y gaveta abierta (Turno #{corteParaImprimir.IdCorte}).";
+                }
+                catch (Exception ex)
+                {
+                    Printer.AbrirGaveta();
+                    _alerta = $"{msg} · Impresora no disponible ({ex.Message}).";
+                }
+            }
             _cajaActiva = await Api.ObtenerCajaActivaAsync();
             FocusUpc();
         }
+    }
+
+    private void ImprimirCorteXActual()
+    {
+        if (_cajaActiva?.Corte is null) return;
+        try
+        {
+            Printer.ImprimirCorteCaja(_cajaActiva.Corte, "X", Api.CurrentUser?.NombreCompleto ?? "Caja");
+            _alertaOk = true;
+            _alerta = $"Corte X (Turno #{_cajaActiva.Corte.IdCorte}) enviado a impresora térmica.";
+        }
+        catch (Exception ex)
+        {
+            _alertaOk = false;
+            _alerta = $"No se pudo imprimir Corte X: {ex.Message}";
+        }
+        _mostrarCorteX = false;
+        FocusUpc();
     }
 
     private async Task OnCobroKeyDown(KeyboardEventArgs e)
@@ -1593,21 +1734,28 @@
         if (_ventaPreview is null) return;
         var notas = new List<string>();
 
-        // 1. Orden de apertura de gaveta (salvo cotización que no mueve efectivo)
-        if (_tipoDocActivo.Codigo != "Cotizacion")
-        {
-            var (okGav, msgGav) = Printer.AbrirGaveta();
-            notas.Add(okGav ? "Gaveta abierta" : msgGav);
-        }
-
-        // 2. Impresión térmica del documento
+        // 1. Impresión térmica + corte automático de papel + pulso eléctrico RJ11 de gaveta (salvo Cotización/Remisión)
+        bool debeAbrirGaveta = _tipoDocActivo.Codigo is not ("Cotizacion" or "Remision");
         try
         {
-            Printer.ImprimirTicketVenta(_ventaPreview, _lineasPreview, Api.CurrentUser?.NombreCompleto ?? "Caja", _tituloDocPreview);
-            notas.Add($"Impreso {_ventaPreview.NumComprobante}");
+            Printer.ImprimirTicketVenta(
+                _ventaPreview,
+                _lineasPreview,
+                Api.CurrentUser?.NombreCompleto ?? "Caja",
+                _tituloDocPreview,
+                cortarPapel: true,
+                abrirGavetaAlFinalizar: debeAbrirGaveta);
+            notas.Add(debeAbrirGaveta
+                ? $"Impreso {_ventaPreview.NumComprobante} · Papel cortado · Gaveta abierta"
+                : $"Impreso {_ventaPreview.NumComprobante} · Papel cortado");
         }
         catch (Exception ex)
         {
+            if (debeAbrirGaveta)
+            {
+                var (okGav, msgGav) = Printer.AbrirGaveta();
+                notas.Add(okGav ? "Gaveta abierta" : msgGav);
+            }
             notas.Add($"Impresora no disponible ({ex.Message})");
         }
 
@@ -1677,11 +1825,35 @@
     private async Task ConfirmarRetiroAsync()
     {
         if (_retiroMonto <= 0 || string.IsNullOrWhiteSpace(_retiroMotivo)) return;
-        var (ok, msg) = await Api.RegistrarMovimientoCajaAsync(_retiroTipo, _retiroMonto, _retiroMotivo);
+        var (ok, data, msg) = await Api.RegistrarMovimientoCajaAsync(_retiroTipo, _retiroMonto, _retiroMotivo);
         _alertaOk = ok;
         _alerta = msg;
         _mostrarRetiro = false;
         _cajaActiva = await Api.ObtenerCajaActivaAsync();
+        if (ok)
+        {
+            var mov = data?.Movimiento ?? new MovimientoCajaDetalleDto
+            {
+                Codigo = "MOV",
+                Tipo = _retiroTipo,
+                Monto = _retiroMonto,
+                Motivo = _retiroMotivo,
+                Cajero = Api.CurrentUser?.NombreCompleto,
+                FechaHora = DateTime.Now
+            };
+            var turnoId = data?.Resumen?.IdCorte ?? _cajaActiva?.Corte?.IdCorte ?? 0;
+            var esperado = data?.Resumen?.EfectivoEsperado ?? _cajaActiva?.Corte?.EfectivoEsperado ?? 0m;
+            try
+            {
+                Printer.ImprimirComprobanteMovimientoCaja(mov, turnoId, Api.CurrentUser?.NombreCompleto ?? "Caja", esperado);
+                _alerta = $"{msg} · Comprobante {mov.Codigo} impreso, papel cortado y gaveta abierta.";
+            }
+            catch (Exception ex)
+            {
+                Printer.AbrirGaveta();
+                _alerta = $"{msg} · Impresora no disponible ({ex.Message}).";
+            }
+        }
         FocusUpc();
     }
 
@@ -1692,10 +1864,22 @@
         if (string.IsNullOrWhiteSpace(_mermaCodigo) || string.IsNullOrWhiteSpace(_mermaMotivo)) return;
         var prod = await Api.BuscarPorCodigoAsync(_mermaCodigo);
         if (prod is null) { _alertaOk = false; _alerta = "Código de producto no encontrado para merma."; return; }
-        var (ok, msg) = await Api.RegistrarMermaAsync(prod.IdProducto, _mermaCantidad, _mermaTipo, _mermaMotivo);
+        var (ok, merma, msg) = await Api.RegistrarMermaAsync(prod.IdProducto, _mermaCantidad, _mermaTipo, _mermaMotivo);
         _alertaOk = ok;
         _alerta = msg;
         _mostrarMerma = false;
+        if (ok && merma is not null)
+        {
+            try
+            {
+                Printer.ImprimirComprobanteMerma(merma, Api.CurrentUser?.NombreCompleto ?? "Admin");
+                _alerta = $"{msg} · Comprobante {merma.CodigoMerma ?? $"MRM-{merma.IdMerma:04d}"} impreso.";
+            }
+            catch (Exception ex)
+            {
+                _alerta = $"{msg} · Impresora no disponible ({ex.Message}).";
+            }
+        }
         FocusUpc();
     }
 

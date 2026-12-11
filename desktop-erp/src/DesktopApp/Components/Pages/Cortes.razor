@@ -1,65 +1,199 @@
 @page "/cortes"
 @inject ApiClientService Api
+@inject ThermalPrintService Printer
 @inject NavigationManager Nav
 
-<h2 style="margin:0 0 14px; color:var(--text-main);">Control de Turnos y Cortes de Caja (X / Z)</h2>
+<div class="sap-page-header">
+    <div>
+        <h2 style="margin:0; color:var(--text-main);">Control de Turnos y Cortes de Caja (X / Z)</h2>
+        <span style="font-size:12.5px; color:var(--text-muted);">Desglose estandarizado por tipo de documento, formas de pago, retiros, DTE y arqueo térmico 80mm</span>
+    </div>
+    <button class="btn" @onclick="CargarAsync"><i class="bi bi-arrow-clockwise"></i> Refrescar</button>
+</div>
 
 @if (!string.IsNullOrWhiteSpace(_mensaje))
 {
-    <div class="badge badge-info" style="width:100%; padding:10px; border-radius:8px; margin-bottom:12px;">@_mensaje</div>
+    <div class="badge @(_mensajeOk ? "badge-ok" : "badge-danger")" style="width:100%; padding:10px 14px; border-radius:8px; margin-bottom:14px;">
+        @_mensaje
+    </div>
+}
+
+@if (_ultimoCierreZ is not null)
+{
+    <div class="card" style="margin-bottom:14px; border-left:4px solid var(--primary);">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+            <div>
+                <h3 style="margin:0;">Corte Z Completado — Turno #@_ultimoCierreZ.IdCorte</h3>
+                <span style="font-size:12.5px; color:var(--text-muted);">
+                    Esperado: <b class="num">$@_ultimoCierreZ.EfectivoEsperado.ToString("0.00")</b> ·
+                    Contado: <b class="num">$@_ultimoCierreZ.MontoFisicoContado.ToString("0.00")</b> ·
+                    Diferencia: <b class="num" style="color:@(_ultimoCierreZ.Diferencia == 0 ? "var(--primary)" : "var(--danger-text)")">$@_ultimoCierreZ.Diferencia.ToString("+0.00;-0.00;0.00")</b>
+                </span>
+            </div>
+            <button class="btn btn-primary" @onclick="ReimprimirUltimoCorteZ">
+                <i class="bi bi-printer"></i> Reimprimir Corte Z (80mm)
+            </button>
+        </div>
+    </div>
 }
 
 @if (_caja?.Activa != true)
 {
-    <div class="card" style="max-width:440px;">
+    <div class="card" style="max-width:460px;">
         <h3 style="margin-top:0;">Apertura de Turno de Caja</h3>
         <p style="color:var(--text-muted); font-size:13px;">Fondo inicial estándar configurado para Ferretería La Carmenza: <b>$50.00</b></p>
         <label style="font-size:12px; font-weight:700;">Fondo Inicial en Efectivo ($)</label>
         <input class="input num" type="number" step="1" @bind="_fondoInicial" style="margin:6px 0 12px;" />
-        <button class="btn btn-primary" @onclick="AbrirTurnoAsync">Abrir Turno de Caja</button>
+        <button class="btn btn-primary" @onclick="AbrirTurnoAsync">
+            <i class="bi bi-unlock"></i> Abrir Turno e Imprimir Comprobante
+        </button>
     </div>
 }
 else if (_caja.Corte is not null)
 {
     var c = _caja.Corte;
-    <div class="kpi-grid">
-        <div class="card">
-            <div style="font-size:12px; color:var(--text-muted); font-weight:700;">FONDO INICIAL</div>
+    var dif = _montoFisico - c.EfectivoEsperado;
+
+    <div class="kpi-grid" style="margin-bottom:14px;">
+        <div class="sap-tile tile-neutral">
+            <div class="kpi-label">Turno #@c.IdCorte · Fondo Inicial</div>
             <div class="kpi-value num">$@c.MontoInicial.ToString("0.00")</div>
+            <div class="kpi-sub">Apertura: @ThermalPrintService.ConvertirAHoraElSalvador(c.FechaApertura).ToString("dd/MM/yyyy HH:mm")</div>
         </div>
-        <div class="card">
-            <div style="font-size:12px; color:var(--text-muted); font-weight:700;">VENTAS EFECTIVO</div>
+        <div class="sap-tile tile-positive">
+            <div class="kpi-label">Ventas Efectivo (@c.CantidadVentas docs.)</div>
             <div class="kpi-value num">$@c.TotalVentasEfectivo.ToString("0.00")</div>
+            <div class="kpi-sub">Venta neta turno: $@c.TotalVentasNeto.ToString("0.00") · IVA: $@c.IvaTotal.ToString("0.00")</div>
         </div>
-        <div class="card">
-            <div style="font-size:12px; color:var(--text-muted); font-weight:700;">TARJETA / TRANSF.</div>
+        <div class="sap-tile tile-neutral">
+            <div class="kpi-label">Tarjeta / Transf. / Crédito</div>
             <div class="kpi-value num">$@((c.TotalVentasTarjeta + c.TotalVentasTransferencia).ToString("0.00"))</div>
+            <div class="kpi-sub">Crédito CxC: $@c.TotalVentasCredito.ToString("0.00") · Abonos Ef.: $@c.AbonosCxcEfectivo.ToString("0.00")</div>
         </div>
-        <div class="card">
-            <div style="font-size:12px; color:var(--text-muted); font-weight:700;">EFECTIVO ESPERADO EN GAVETA</div>
+        <div class="sap-tile tile-positive">
+            <div class="kpi-label">Efectivo Esperado en Gaveta</div>
             <div class="kpi-value num" style="color:var(--primary);">$@c.EfectivoEsperado.ToString("0.00")</div>
+            <div class="kpi-sub">Ingresos: +$@c.IngresosManuales.ToString("0.00") · Retiros/Gastos: -$@c.EgresosManuales.ToString("0.00")</div>
         </div>
     </div>
 
-    <div class="card" style="max-width:520px;">
-        <h3 style="margin-top:0;">Ejecutar Corte Z (Cierre Definitivo del Día)</h3>
-        <label style="font-size:12px; font-weight:700;">Efectivo Físico Contado en Arqueo ($)</label>
-        <input class="input num" type="number" step="0.01" @bind="_montoFisico" style="margin:6px 0 10px;" />
-        <div style="margin-bottom:12px; font-weight:700;">
-            Diferencia proyectada:
-            <span class="num" style="color:@((_montoFisico - c.EfectivoEsperado) == 0 ? "var(--primary)" : "var(--danger-text)")">
-                $@((_montoFisico - c.EfectivoEsperado).ToString("+0.00;-0.00;0.00"))
-            </span>
+    <div style="display:flex; flex-direction:column; gap:16px;">
+        <!-- Desglose completo de documentos del día -->
+        <div class="card">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; flex-wrap:wrap; gap:8px;">
+                <div>
+                    <h3 style="margin:0;">Desglose de Documentos del Turno</h3>
+                    <span style="font-size:12px; color:var(--text-muted);">
+                        Cantidad, correlativos y total por cada tipo de comprobante ·
+                        @if (c.DesgloseDte is not null)
+                        {
+                            <span>DTE MH: Sellados <b>@c.DesgloseDte.Procesados</b> · Contingencia <b>@c.DesgloseDte.Contingencia</b> · Rechazados <b>@c.DesgloseDte.Rechazados</b></span>
+                        }
+                    </span>
+                </div>
+                <button class="btn btn-primary" @onclick="ImprimirCorteX">
+                    <i class="bi bi-printer"></i> Imprimir Corte X (80mm)
+                </button>
+            </div>
+
+            <table class="table">
+                <thead>
+                    <tr>
+                        <th>Tipo de Documento</th>
+                        <th style="text-align:right; width:95px;">Cantidad</th>
+                        <th>Rango de Folios</th>
+                        <th style="text-align:right; width:130px;">Total ($)</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var d in c.DesgloseDocumentos)
+                    {
+                        var sg = d.Tipo == "NotaCredito" ? "-" : "";
+                        <tr>
+                            <td style="font-weight:600;">@d.Etiqueta</td>
+                            <td class="num" style="text-align:right; font-weight:700;">@d.Cantidad</td>
+                            <td class="mono" style="font-size:12px; color:var(--text-muted);">
+                                @(d.Cantidad == 0 || string.IsNullOrWhiteSpace(d.RangoDel)
+                                    ? "-"
+                                    : (d.RangoDel == d.RangoAl ? d.RangoDel : $"{d.RangoDel} → {d.RangoAl}"))
+                            </td>
+                            <td class="num" style="text-align:right; font-weight:700; color:@(d.Tipo is "NotaCredito" or "Anulada" ? "var(--danger-text)" : "var(--text-main)")">
+                                @sg$@d.Total.ToString("0.00")
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
         </div>
-        <button class="btn btn-danger" @onclick="CerrarTurnoZAsync">Confirmar Cierre Corte Z</button>
+
+        <!-- Movimientos de Caja (Retiros, Gastos, Ingresos) -->
+        <div class="card">
+            <h3 style="margin:0 0 10px;">Movimientos de Efectivo en Caja (@c.MovimientosDetalle.Count)</h3>
+            <table class="table">
+                <thead>
+                    <tr>
+                        <th style="width:110px;">Folio</th>
+                        <th style="width:130px;">Hora</th>
+                        <th style="width:110px;">Tipo</th>
+                        <th>Motivo</th>
+                        <th style="text-align:right; width:115px;">Monto ($)</th>
+                        <th style="width:110px;"></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @if (c.MovimientosDetalle.Count == 0)
+                    {
+                        <tr><td colspan="6" style="text-align:center; padding:16px; color:var(--text-muted);">Sin retiros, gastos ni ingresos manuales en este turno.</td></tr>
+                    }
+                    @foreach (var m in c.MovimientosDetalle)
+                    {
+                        var sgM = m.Tipo == "Ingreso" ? "+" : "-";
+                        <tr>
+                            <td class="mono" style="font-weight:700;">@m.Codigo</td>
+                            <td class="mono" style="font-size:12px;">@ThermalPrintService.ConvertirAHoraElSalvador(m.FechaHora).ToString("dd/MM HH:mm")</td>
+                            <td><span class="badge @(m.Tipo == "Ingreso" ? "badge-ok" : "badge-warn")">@m.Tipo</span></td>
+                            <td>@m.Motivo</td>
+                            <td class="num" style="text-align:right; font-weight:700; color:@(m.Tipo == "Ingreso" ? "var(--primary)" : "var(--danger-text)")">@sgM$@m.Monto.ToString("0.00")</td>
+                            <td>
+                                <button class="btn" style="padding:3px 8px; font-size:11.5px;" @onclick="() => ReimprimirMovimiento(m, c)">
+                                    <i class="bi bi-printer"></i> Imprimir
+                                </button>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+
+        <!-- Cierre Definitivo Corte Z -->
+        <div class="card">
+            <h3 style="margin-top:0; color:var(--danger-text);">Ejecutar Corte Z (Cierre Definitivo del Turno)</h3>
+            <div style="display:grid; grid-template-columns:260px 1fr auto; gap:14px; align-items:end;">
+                <div>
+                    <label style="font-size:12px; font-weight:700; display:block; margin-bottom:4px;">Efectivo Físico Contado en Arqueo ($)</label>
+                    <input class="input num" style="font-size:18px; font-weight:800;" type="number" step="0.01" @bind="_montoFisico" />
+                </div>
+                <div style="font-size:14px; font-weight:700; padding-bottom:8px;">
+                    Diferencia (@(dif == 0 ? "CUADRADO" : (dif > 0 ? "SOBRANTE" : "FALTANTE"))):
+                    <span class="num" style="color:@(dif == 0 ? "var(--primary)" : "var(--danger-text)")">
+                        $@dif.ToString("+0.00;-0.00;0.00")
+                    </span>
+                </div>
+                <button class="btn btn-danger" @onclick="CerrarTurnoZAsync">
+                    <i class="bi bi-printer"></i> Confirmar Cierre e Imprimir Corte Z
+                </button>
+            </div>
+        </div>
     </div>
 }
 
 @code {
     private CajaActivaResponseDto? _caja;
+    private CierreCorteZRespuestaDto? _ultimoCierreZ;
     private decimal _fondoInicial = 50.00m;
     private decimal _montoFisico;
     private string _mensaje = "";
+    private bool _mensajeOk = true;
 
     protected override async Task OnInitializedAsync()
     {
@@ -70,20 +204,115 @@ else if (_caja.Corte is not null)
     private async Task CargarAsync()
     {
         _caja = await Api.ObtenerCajaActivaAsync();
-        if (_caja.Corte is not null) _montoFisico = _caja.Corte.EfectivoEsperado;
+        if (_caja?.Corte is not null) _montoFisico = _caja.Corte.EfectivoEsperado;
     }
 
     private async Task AbrirTurnoAsync()
     {
-        var (ok, msg) = await Api.AbrirCajaAsync(_fondoInicial);
+        var (ok, corteAbierto, msg) = await Api.AbrirCajaAsync(_fondoInicial);
+        _mensajeOk = ok;
         _mensaje = msg;
-        if (ok) await CargarAsync();
+        if (ok)
+        {
+            await CargarAsync();
+            var cPrint = corteAbierto ?? _caja?.Corte;
+            if (cPrint is not null)
+            {
+                try
+                {
+                    Printer.ImprimirComprobanteAperturaCaja(cPrint, Api.CurrentUser?.NombreCompleto ?? "Caja");
+                    _mensaje = $"{msg} · Comprobante impreso, papel cortado y gaveta abierta (Turno #{cPrint.IdCorte}).";
+                }
+                catch (Exception ex)
+                {
+                    Printer.AbrirGaveta();
+                    _mensaje = $"{msg} · Impresora no disponible ({ex.Message}).";
+                }
+            }
+        }
+    }
+
+    private void ImprimirCorteX()
+    {
+        if (_caja?.Corte is null) return;
+        try
+        {
+            Printer.ImprimirCorteCaja(_caja.Corte, "X", Api.CurrentUser?.NombreCompleto ?? "Caja");
+            _mensajeOk = true;
+            _mensaje = $"Corte X (Turno #{_caja.Corte.IdCorte}) enviado a impresora térmica.";
+        }
+        catch (Exception ex)
+        {
+            _mensajeOk = false;
+            _mensaje = $"No se pudo imprimir Corte X: {ex.Message}";
+        }
+    }
+
+    private void ReimprimirMovimiento(MovimientoCajaDetalleDto mov, ResumenCorteDto corte)
+    {
+        try
+        {
+            Printer.ImprimirComprobanteMovimientoCaja(mov, corte.IdCorte, Api.CurrentUser?.NombreCompleto ?? "Caja", corte.EfectivoEsperado);
+            _mensajeOk = true;
+            _mensaje = $"Comprobante {mov.Codigo} enviado a impresora térmica.";
+        }
+        catch (Exception ex)
+        {
+            _mensajeOk = false;
+            _mensaje = $"No se pudo imprimir {mov.Codigo}: {ex.Message}";
+        }
     }
 
     private async Task CerrarTurnoZAsync()
     {
-        var (ok, msg) = await Api.CerrarCajaZAsync(_montoFisico);
+        var cortePrevio = _caja?.Corte;
+        var (ok, cierre, msg) = await Api.CerrarCajaZAsync(_montoFisico);
+        _mensajeOk = ok;
         _mensaje = msg;
-        if (ok) await CargarAsync();
+        if (ok)
+        {
+            _ultimoCierreZ = cierre;
+            var corteParaImprimir = cierre?.Resumen ?? cortePrevio;
+            if (corteParaImprimir is not null)
+            {
+                try
+                {
+                    Printer.ImprimirCorteCaja(
+                        corteParaImprimir,
+                        "Z",
+                        Api.CurrentUser?.NombreCompleto ?? "Caja",
+                        cierre?.MontoFisicoContado ?? _montoFisico,
+                        cierre?.Diferencia ?? (_montoFisico - corteParaImprimir.EfectivoEsperado));
+                    _mensaje = $"{msg} · Corte Z impreso, papel cortado y gaveta abierta (Turno #{corteParaImprimir.IdCorte}).";
+                }
+                catch (Exception ex)
+                {
+                    Printer.AbrirGaveta();
+                    _mensaje = $"{msg} · Impresora no disponible ({ex.Message}).";
+                }
+            }
+            await CargarAsync();
+        }
+    }
+
+    private void ReimprimirUltimoCorteZ()
+    {
+        if (_ultimoCierreZ?.Resumen is null) return;
+        try
+        {
+            Printer.ImprimirCorteCaja(
+                _ultimoCierreZ.Resumen,
+                "Z",
+                Api.CurrentUser?.NombreCompleto ?? "Caja",
+                _ultimoCierreZ.MontoFisicoContado,
+                _ultimoCierreZ.Diferencia);
+            _mensajeOk = true;
+            _mensaje = $"Corte Z (Turno #{_ultimoCierreZ.IdCorte}) reimpreso.";
+        }
+        catch (Exception ex)
+        {
+            _mensajeOk = false;
+            _mensaje = $"Error al reimprimir Corte Z: {ex.Message}";
+        }
     }
 }

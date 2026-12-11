@@ -264,20 +264,22 @@ public sealed class ApiClientService : IDisposable
         }
     }
 
-    public async Task<(bool Ok, string Message)> AbrirCajaAsync(decimal montoInicial)
+    public async Task<(bool Ok, ResumenCorteDto? Corte, string Message)> AbrirCajaAsync(decimal montoInicial)
     {
         try
         {
             var resp = await _http.PostAsJsonAsync($"{BaseUrl}/api/v1/caja/abrir", new { monto_inicial = montoInicial });
-            return resp.IsSuccessStatusCode ? (true, "Turno de caja abierto.") : (false, await ExtractErrorAsync(resp));
+            if (!resp.IsSuccessStatusCode) return (false, null, await ExtractErrorAsync(resp));
+            var data = await resp.Content.ReadFromJsonAsync<CajaActivaResponseDto>();
+            return (true, data?.Corte, "Turno de caja abierto.");
         }
         catch
         {
-            return (false, "Sin conexión con el servidor.");
+            return (false, null, "Sin conexión con el servidor.");
         }
     }
 
-    public async Task<(bool Ok, string Message)> CerrarCajaZAsync(decimal montoFisico, Dictionary<string, int>? arqueo = null)
+    public async Task<(bool Ok, CierreCorteZRespuestaDto? Cierre, string Message)> CerrarCajaZAsync(decimal montoFisico, Dictionary<string, int>? arqueo = null)
     {
         try
         {
@@ -286,15 +288,17 @@ public sealed class ApiClientService : IDisposable
                 monto_fisico_contado = montoFisico,
                 detalle_arqueo_json = arqueo
             });
-            return resp.IsSuccessStatusCode ? (true, "Corte Z completado.") : (false, await ExtractErrorAsync(resp));
+            if (!resp.IsSuccessStatusCode) return (false, null, await ExtractErrorAsync(resp));
+            var data = await resp.Content.ReadFromJsonAsync<CierreCorteZRespuestaDto>();
+            return (true, data, "Corte Z completado.");
         }
         catch
         {
-            return (false, "Sin conexión con el servidor.");
+            return (false, null, "Sin conexión con el servidor.");
         }
     }
 
-    public async Task<(bool Ok, string Message)> RegistrarMovimientoCajaAsync(string tipo, decimal monto, string motivo)
+    public async Task<(bool Ok, MovimientoCajaRespuestaDto? Data, string Message)> RegistrarMovimientoCajaAsync(string tipo, decimal monto, string motivo)
     {
         try
         {
@@ -304,11 +308,13 @@ public sealed class ApiClientService : IDisposable
                 monto,
                 motivo
             });
-            return resp.IsSuccessStatusCode ? (true, $"{tipo} de ${monto:0.00} registrado.") : (false, await ExtractErrorAsync(resp));
+            if (!resp.IsSuccessStatusCode) return (false, null, await ExtractErrorAsync(resp));
+            var data = await resp.Content.ReadFromJsonAsync<MovimientoCajaRespuestaDto>();
+            return (true, data, $"{tipo} de ${monto:0.00} registrado.");
         }
         catch
         {
-            return (false, "Sin conexión con el servidor.");
+            return (false, null, "Sin conexión con el servidor.");
         }
     }
 
@@ -711,7 +717,7 @@ public sealed class ApiClientService : IDisposable
         catch { return new(); }
     }
 
-    public async Task<(bool Ok, string Message)> RegistrarMermaAsync(int idProducto, decimal cantidad, string tipo, string motivo)
+    public async Task<(bool Ok, MermaResumenDto? Merma, string Message)> RegistrarMermaAsync(int idProducto, decimal cantidad, string tipo, string motivo)
     {
         try
         {
@@ -722,9 +728,11 @@ public sealed class ApiClientService : IDisposable
                 tipo,
                 motivo
             });
-            return resp.IsSuccessStatusCode ? (true, "Merma registrada y descontada del Kardex.") : (false, await ExtractErrorAsync(resp));
+            if (!resp.IsSuccessStatusCode) return (false, null, await ExtractErrorAsync(resp));
+            var merma = await resp.Content.ReadFromJsonAsync<MermaResumenDto>();
+            return (true, merma, "Merma registrada y descontada del Kardex.");
         }
-        catch { return (false, "Sin conexión con el servidor."); }
+        catch { return (false, null, "Sin conexión con el servidor."); }
     }
 
     // === CLIENTES & CXC (RF-07 + DTE HACIENDA SV) ===

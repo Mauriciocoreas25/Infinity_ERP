@@ -268,16 +268,25 @@ def aplicar_ajuste_conteo(
 @router.get("/mermas")
 def listar_mermas(db: Session = Depends(get_db), _: Usuario = Depends(get_current_user)):
     rows = db.query(Merma).order_by(Merma.fecha_hora.desc()).limit(100).all()
+    user_ids = {m.id_usuario_registra for m in rows if m.id_usuario_registra}
+    umap = (
+        {u.id_usuario: u.nombre_completo for u in db.query(Usuario).filter(Usuario.id_usuario.in_(user_ids)).all()}
+        if user_ids
+        else {}
+    )
     return [
         {
             "id_merma": m.id_merma,
+            "codigo_merma": f"MRM-{m.id_merma:04d}",
             "sku": m.producto.sku_interno if m.producto else "",
             "producto": m.producto.nombre if m.producto else "",
+            "unidad_abrev": m.producto.unidad_base.abreviatura if (m.producto and m.producto.unidad_base) else "UND",
             "cantidad": m.cantidad,
             "costo_unitario": m.costo_unitario,
             "costo_total": m.costo_total,
             "tipo": m.tipo,
             "motivo": m.motivo,
+            "usuario": umap.get(m.id_usuario_registra, "Administrador"),
             "fecha_hora": m.fecha_hora,
         }
         for m in rows
@@ -344,4 +353,20 @@ def registrar_merma(
         ip_origen=get_client_ip(request),
     )
     db.commit()
-    return {"id_merma": merma.id_merma, "costo_total": merma.costo_total, "stock_restante": saldo_nuevo}
+    db.refresh(merma)
+    return {
+        "id_merma": merma.id_merma,
+        "codigo_merma": f"MRM-{merma.id_merma:04d}",
+        "sku": prod.sku_interno,
+        "producto": prod.nombre,
+        "unidad_abrev": prod.unidad_base.abreviatura if prod.unidad_base else "UND",
+        "cantidad": merma.cantidad,
+        "costo_unitario": merma.costo_unitario,
+        "costo_total": merma.costo_total,
+        "tipo": merma.tipo,
+        "motivo": merma.motivo,
+        "stock_anterior": saldo_ant,
+        "stock_restante": saldo_nuevo,
+        "usuario": admin.nombre_completo,
+        "fecha_hora": merma.fecha_hora,
+    }

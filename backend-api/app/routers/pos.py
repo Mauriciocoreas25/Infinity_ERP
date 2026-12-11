@@ -19,6 +19,7 @@ from app.models.models import (
     CuentaPorCobrar,
     DetalleVenta,
     KardexInventario,
+    Merma,
     MovimientoCaja,
     PedidoWeb,
     Producto,
@@ -46,23 +47,73 @@ from app.services.dte_service import (
 router = APIRouter(prefix="/api/v1", tags=["POS, Caja y Sincronización Offline"])
 
 
+_ETIQUETAS_DOCS_CORTE: list[tuple[str, str]] = [
+    ("Ticket", "Tickets / Venta Simple (01)"),
+    ("Factura", "Facturas Consumidor Final (01)"),
+    ("CCF", "Crédito Fiscal CCF (03)"),
+    ("NotaCredito", "Notas de Crédito / ERET (05/18)"),
+    ("NotaDebito", "Notas de Débito (06)"),
+    ("Remision", "Notas de Remisión (04)"),
+    ("Anticipo", "Comprobantes de Anticipo"),
+    ("NotaVenta", "Notas de Venta"),
+]
+
+
 def calcular_resumen_corte(db: Session, corte: CorteCaja) -> dict:
-    ventas = (
+    ventas_todas = (
         db.query(Venta)
-        .filter(Venta.id_corte == corte.id_corte, Venta.estado.in_(["Completada", "Pendiente"]))
+        .filter(Venta.id_corte == corte.id_corte)
+        .order_by(Venta.id_venta.asc())
         .all()
     )
+    ventas = [v for v in ventas_todas if v.estado in ("Completada", "Pendiente")]
+    anuladas = [v for v in ventas_todas if v.estado == "Anulada"]
+
     ventas_ef = Decimal("0.00")
     ventas_tj = Decimal("0.00")
     ventas_tr = Decimal("0.00")
+    ventas_credito = Decimal("0.00")
+    descuentos_total = Decimal("0.00")
+    iva_total = Decimal("0.00")
+    total_bruto = Decimal("0.00")
+    total_devoluciones = Decimal("0.00")
+
+    dte_procesados = 0
+    dte_contingencia = 0
+    dte_rechazados = 0
+    dte_sin_dte = 0
+
+    por_tipo: dict[str, list[Venta]] = {}
 
     for v in ventas:
+        por_tipo.setdefault(v.tipo_comprobante, []).append(v)
+        descuentos_total += round2(Decimal(v.descuento or 0))
+        if v.tipo_comprobante == "NotaCredito":
+            total_devoluciones += round2(Decimal(v.total))
+            iva_total -= round2(Decimal(v.impuesto or 0))
+        elif v.tipo_comprobante != "Remision":
+            total_bruto += round2(Decimal(v.total))
+            iva_total += round2(Decimal(v.impuesto or 0))
+
+        est_dte = (v.dte_estado or "NO_APLICA").upper()
+        if est_dte == "PROCESADO":
+            dte_procesados += 1
+        elif est_dte == "CONTINGENCIA":
+            dte_contingencia += 1
+        elif est_dte == "RECHAZADO":
+            dte_rechazados += 1
+        else:
+            dte_sin_dte += 1
+
         if v.tipo_comprobante == "Remision":
             continue
         if v.tipo_comprobante == "Anticipo":
             monto_caja = round2(min(Decimal(v.monto_pagado), Decimal(v.total)))
+            saldo_cred = round2(max(Decimal("0.00"), Decimal(v.total) - monto_caja))
+            ventas_credito += saldo_cred
         elif v.metodo_pago == "Credito":
             monto_caja = Decimal("0.00")
+            ventas_credito += round2(Decimal(v.total))
         else:
             signo = Decimal("-1") if v.tipo_comprobante == "NotaCredito" else Decimal("1")
             monto_caja = round2(Decimal(v.total) * signo)
@@ -78,35 +129,121 @@ def calcular_resumen_corte(db: Session, corte: CorteCaja) -> dict:
             ventas_tj += round2(max(Decimal("0.00"), Decimal(str(v.detalle_pagos_json.get("tarjeta", 0)))))
             ventas_tr += round2(max(Decimal("0.00"), Decimal(str(v.detalle_pagos_json.get("transferencia", 0)))))
 
-    movimientos = db.query(MovimientoCaja).filter(MovimientoCaja.id_corte == corte.id_corte).all()
+    desglose_documentos = []
+    for tipo_cod, etiqueta in _ETIQUETAS_DOCS_CORTE:
+        docs_tipo = por_tipo.get(tipo_cod, [])
+        if docs_tipo or tipo_cod in ("Ticket", "Factura", "CCF", "NotaCredito", "NotaDebito", "Remision", "Anticipo"):
+            desglose_documentos.append(
+                {
+                    "tipo": tipo_cod,
+                    "etiqueta": etiqueta,
+                    "cantidad": len(docs_tipo),
+                    "total": round2(sum((Decimal(x.total) for x in docs_tipo), Decimal("0.00"))),
+                    "rango_del": docs_tipo[0].num_comprobante if docs_tipo else None,
+                    "rango_al": docs_tipo[-1].num_comprobante if docs_tipo else None,
+                }
+            )
+
+    monto_anulado = round2(sum((Decimal(a.total) for a in anuladas), Decimal("0.00")))
+    desglose_documentos.append(
+        {
+            "tipo": "Anulada",
+            "etiqueta": "Documentos Anulados",
+            "cantidad": len(anuladas),
+            "total": monto_anulado,
+            "rango_del": anuladas[0].num_comprobante if anuladas else None,
+            "rango_al": anuladas[-1].num_comprobante if anuladas else None,
+        }
+    )
+
+    movimientos = (
+        db.query(MovimientoCaja)
+        .filter(MovimientoCaja.id_corte == corte.id_corte)
+        .order_by(MovimientoCaja.fecha_hora.asc())
+        .all()
+    )
     ingresos = sum((Decimal(m.monto) for m in movimientos if m.tipo == "Ingreso"), Decimal("0.00"))
-    egresos = sum((Decimal(m.monto) for m in movimientos if m.tipo in ("Egreso", "Retiro", "Gasto")), Decimal("0.00"))
+    retiros_total = sum((Decimal(m.monto) for m in movimientos if m.tipo == "Retiro"), Decimal("0.00"))
+    gastos_total = sum((Decimal(m.monto) for m in movimientos if m.tipo == "Gasto"), Decimal("0.00"))
+    egresos_otros = sum((Decimal(m.monto) for m in movimientos if m.tipo == "Egreso"), Decimal("0.00"))
+    egresos = round2(retiros_total + gastos_total + egresos_otros)
+
+    movimientos_detalle = [
+        {
+            "id_movimiento": m.id_movimiento,
+            "codigo": f"MOV-{m.id_movimiento:04d}",
+            "tipo": m.tipo,
+            "monto": round2(m.monto),
+            "motivo": m.motivo,
+            "fecha_hora": m.fecha_hora,
+        }
+        for m in movimientos
+    ]
 
     # A-07: Regla Anti-Duplicación basada en bandera booleana es_anticipo_inicial controlada por el servidor
-    abonos_turno = (
+    abonos_turno_todos = (
         db.query(AbonoCxc)
         .filter(
             AbonoCxc.id_corte == corte.id_corte,
-            AbonoCxc.metodo_pago == "Efectivo",
             AbonoCxc.es_anticipo_inicial == False,
         )
         .all()
     )
-    abonos_ef = sum((Decimal(a.monto) for a in abonos_turno), Decimal("0.00"))
+    abonos_ef = sum((Decimal(a.monto) for a in abonos_turno_todos if a.metodo_pago == "Efectivo"), Decimal("0.00"))
+    abonos_otros = sum((Decimal(a.monto) for a in abonos_turno_todos if a.metodo_pago != "Efectivo"), Decimal("0.00"))
 
+    # Mermas registradas durante la ventana del turno
+    mermas_q = db.query(Merma)
+    if corte.fecha_apertura:
+        mermas_q = mermas_q.filter(Merma.fecha_hora >= corte.fecha_apertura)
+    if corte.fecha_cierre:
+        mermas_q = mermas_q.filter(Merma.fecha_hora <= corte.fecha_cierre)
+    mermas_turno = mermas_q.all()
+    costo_mermas_turno = round2(sum((Decimal(m.costo_total) for m in mermas_turno), Decimal("0.00")))
+
+    cajero_obj = db.query(Usuario).filter(Usuario.id_usuario == corte.id_usuario).first()
     efectivo_esperado = round2(Decimal(corte.monto_inicial) + ventas_ef + abonos_ef + ingresos - egresos)
+
     return {
         "id_corte": corte.id_corte,
         "estado": corte.estado,
+        "cajero": cajero_obj.nombre_completo if cajero_obj else f"Usuario #{corte.id_usuario}",
         "fecha_apertura": corte.fecha_apertura,
+        "fecha_cierre": corte.fecha_cierre,
         "monto_inicial": round2(corte.monto_inicial),
         "cantidad_ventas": len(ventas),
+        "cantidad_anuladas": len(anuladas),
+        "monto_anulado": monto_anulado,
+        "total_ventas_bruto": round2(total_bruto),
+        "total_devoluciones": round2(total_devoluciones),
+        "total_ventas_neto": round2(total_bruto - total_devoluciones),
+        "iva_total": round2(iva_total),
+        "descuentos_total": round2(descuentos_total),
         "total_ventas_efectivo": round2(ventas_ef),
         "total_ventas_tarjeta": round2(ventas_tj),
         "total_ventas_transferencia": round2(ventas_tr),
+        "total_ventas_credito": round2(ventas_credito),
+        "abonos_cxc_cantidad": len(abonos_turno_todos),
+        "abonos_cxc_efectivo": round2(abonos_ef),
+        "abonos_cxc_otros": round2(abonos_otros),
         "ingresos_manuales": round2(ingresos),
-        "egresos_manuales": round2(egresos),
+        "retiros_total": round2(retiros_total),
+        "gastos_total": round2(gastos_total),
+        "egresos_otros_total": round2(egresos_otros),
+        "egresos_manuales": egresos,
+        "cantidad_mermas_turno": len(mermas_turno),
+        "costo_mermas_turno": costo_mermas_turno,
         "efectivo_esperado": efectivo_esperado,
+        "monto_fisico_contado": round2(corte.monto_fisico_contado) if corte.monto_fisico_contado is not None else None,
+        "diferencia": round2(corte.diferencia) if corte.diferencia is not None else Decimal("0.00"),
+        "desglose_documentos": desglose_documentos,
+        "desglose_dte": {
+            "procesados": dte_procesados,
+            "contingencia": dte_contingencia,
+            "rechazados": dte_rechazados,
+            "sin_dte": dte_sin_dte,
+        },
+        "movimientos_detalle": movimientos_detalle,
     }
 
 
@@ -198,7 +335,22 @@ def registrar_movimiento_caja(
         ip_origen=get_client_ip(request),
     )
     db.commit()
-    return {"message": "Movimiento registrado.", "resumen": calcular_resumen_corte(db, corte)}
+    db.refresh(mov)
+    resumen = calcular_resumen_corte(db, corte)
+    return {
+        "message": "Movimiento registrado.",
+        "movimiento": {
+            "id_movimiento": mov.id_movimiento,
+            "codigo": f"MOV-{mov.id_movimiento:04d}",
+            "id_corte": corte.id_corte,
+            "tipo": mov.tipo,
+            "monto": round2(mov.monto),
+            "motivo": mov.motivo,
+            "cajero": user.nombre_completo,
+            "fecha_hora": mov.fecha_hora,
+        },
+        "resumen": resumen,
+    }
 
 
 @router.get("/caja/resumen-x")
@@ -254,6 +406,7 @@ def cerrar_corte_z(
         ip_origen=get_client_ip(request),
     )
     db.commit()
+    resumen_final = calcular_resumen_corte(db, corte)
 
     return {
         "message": "Corte Z cerrado correctamente.",
@@ -261,6 +414,7 @@ def cerrar_corte_z(
         "efectivo_esperado": esperado,
         "monto_fisico_contado": contado,
         "diferencia": diferencia,
+        "resumen": resumen_final,
     }
 
 

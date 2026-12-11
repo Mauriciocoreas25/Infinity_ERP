@@ -190,18 +190,89 @@ public sealed class DashboardKpisDto
     [JsonPropertyName("pedidos_web_pendientes")] public int PedidosWebPendientes { get; set; }
 }
 
+public sealed class DesgloseDocumentoCorteDto
+{
+    [JsonPropertyName("tipo")] public string Tipo { get; set; } = string.Empty;
+    [JsonPropertyName("etiqueta")] public string Etiqueta { get; set; } = string.Empty;
+    [JsonPropertyName("cantidad")] public int Cantidad { get; set; }
+    [JsonPropertyName("total")] public decimal Total { get; set; }
+    [JsonPropertyName("rango_del")] public string? RangoDel { get; set; }
+    [JsonPropertyName("rango_al")] public string? RangoAl { get; set; }
+}
+
+public sealed class DesgloseDteCorteDto
+{
+    [JsonPropertyName("procesados")] public int Procesados { get; set; }
+    [JsonPropertyName("contingencia")] public int Contingencia { get; set; }
+    [JsonPropertyName("rechazados")] public int Rechazados { get; set; }
+    [JsonPropertyName("sin_dte")] public int SinDte { get; set; }
+}
+
+public sealed class MovimientoCajaDetalleDto
+{
+    [JsonPropertyName("id_movimiento")] public int IdMovimiento { get; set; }
+    [JsonPropertyName("codigo")] public string Codigo { get; set; } = string.Empty;
+    [JsonPropertyName("id_corte")] public int? IdCorte { get; set; }
+    [JsonPropertyName("tipo")] public string Tipo { get; set; } = string.Empty;
+    [JsonPropertyName("monto")] public decimal Monto { get; set; }
+    [JsonPropertyName("motivo")] public string Motivo { get; set; } = string.Empty;
+    [JsonPropertyName("cajero")] public string? Cajero { get; set; }
+    [JsonPropertyName("fecha_hora")] public DateTime FechaHora { get; set; }
+}
+
 public sealed class ResumenCorteDto
 {
     [JsonPropertyName("id_corte")] public int IdCorte { get; set; }
     [JsonPropertyName("estado")] public string Estado { get; set; } = string.Empty;
+    [JsonPropertyName("cajero")] public string? Cajero { get; set; }
+    [JsonPropertyName("fecha_apertura")] public DateTime? FechaApertura { get; set; }
+    [JsonPropertyName("fecha_cierre")] public DateTime? FechaCierre { get; set; }
     [JsonPropertyName("monto_inicial")] public decimal MontoInicial { get; set; }
     [JsonPropertyName("cantidad_ventas")] public int CantidadVentas { get; set; }
+    [JsonPropertyName("cantidad_anuladas")] public int CantidadAnuladas { get; set; }
+    [JsonPropertyName("monto_anulado")] public decimal MontoAnulado { get; set; }
+    [JsonPropertyName("total_ventas_bruto")] public decimal TotalVentasBruto { get; set; }
+    [JsonPropertyName("total_devoluciones")] public decimal TotalDevoluciones { get; set; }
+    [JsonPropertyName("total_ventas_neto")] public decimal TotalVentasNeto { get; set; }
+    [JsonPropertyName("iva_total")] public decimal IvaTotal { get; set; }
+    [JsonPropertyName("descuentos_total")] public decimal DescuentosTotal { get; set; }
     [JsonPropertyName("total_ventas_efectivo")] public decimal TotalVentasEfectivo { get; set; }
     [JsonPropertyName("total_ventas_tarjeta")] public decimal TotalVentasTarjeta { get; set; }
     [JsonPropertyName("total_ventas_transferencia")] public decimal TotalVentasTransferencia { get; set; }
+    [JsonPropertyName("total_ventas_credito")] public decimal TotalVentasCredito { get; set; }
+    [JsonPropertyName("abonos_cxc_cantidad")] public int AbonosCxcCantidad { get; set; }
+    [JsonPropertyName("abonos_cxc_efectivo")] public decimal AbonosCxcEfectivo { get; set; }
+    [JsonPropertyName("abonos_cxc_otros")] public decimal AbonosCxcOtros { get; set; }
     [JsonPropertyName("ingresos_manuales")] public decimal IngresosManuales { get; set; }
+    [JsonPropertyName("retiros_total")] public decimal RetirosTotal { get; set; }
+    [JsonPropertyName("gastos_total")] public decimal GastosTotal { get; set; }
+    [JsonPropertyName("egresos_otros_total")] public decimal EgresosOtrosTotal { get; set; }
     [JsonPropertyName("egresos_manuales")] public decimal EgresosManuales { get; set; }
+    [JsonPropertyName("cantidad_mermas_turno")] public int CantidadMermasTurno { get; set; }
+    [JsonPropertyName("costo_mermas_turno")] public decimal CostoMermasTurno { get; set; }
     [JsonPropertyName("efectivo_esperado")] public decimal EfectivoEsperado { get; set; }
+    [JsonPropertyName("monto_fisico_contado")] public decimal? MontoFisicoContado { get; set; }
+    [JsonPropertyName("diferencia")] public decimal Diferencia { get; set; }
+    [JsonPropertyName("desglose_documentos")] public List<DesgloseDocumentoCorteDto> DesgloseDocumentos { get; set; } = new();
+    [JsonPropertyName("desglose_dte")] public DesgloseDteCorteDto? DesgloseDte { get; set; }
+    [JsonPropertyName("movimientos_detalle")] public List<MovimientoCajaDetalleDto> MovimientosDetalle { get; set; } = new();
+}
+
+public sealed class MovimientoCajaRespuestaDto
+{
+    [JsonPropertyName("message")] public string Message { get; set; } = string.Empty;
+    [JsonPropertyName("movimiento")] public MovimientoCajaDetalleDto? Movimiento { get; set; }
+    [JsonPropertyName("resumen")] public ResumenCorteDto? Resumen { get; set; }
+}
+
+public sealed class CierreCorteZRespuestaDto
+{
+    [JsonPropertyName("message")] public string Message { get; set; } = string.Empty;
+    [JsonPropertyName("id_corte")] public int IdCorte { get; set; }
+    [JsonPropertyName("efectivo_esperado")] public decimal EfectivoEsperado { get; set; }
+    [JsonPropertyName("monto_fisico_contado")] public decimal MontoFisicoContado { get; set; }
+    [JsonPropertyName("diferencia")] public decimal Diferencia { get; set; }
+    [JsonPropertyName("resumen")] public ResumenCorteDto? Resumen { get; set; }
 }
 
 public sealed class CajaActivaResponseDto
@@ -455,12 +526,18 @@ public sealed class SesionConteoResumenDto
 public sealed class MermaResumenDto
 {
     [JsonPropertyName("id_merma")] public int IdMerma { get; set; }
+    [JsonPropertyName("codigo_merma")] public string? CodigoMerma { get; set; }
     [JsonPropertyName("sku")] public string Sku { get; set; } = string.Empty;
     [JsonPropertyName("producto")] public string Producto { get; set; } = string.Empty;
+    [JsonPropertyName("unidad_abrev")] public string? UnidadAbrev { get; set; }
     [JsonPropertyName("cantidad")] public decimal Cantidad { get; set; }
+    [JsonPropertyName("costo_unitario")] public decimal CostoUnitario { get; set; }
     [JsonPropertyName("costo_total")] public decimal CostoTotal { get; set; }
     [JsonPropertyName("tipo")] public string Tipo { get; set; } = string.Empty;
     [JsonPropertyName("motivo")] public string Motivo { get; set; } = string.Empty;
+    [JsonPropertyName("stock_anterior")] public decimal? StockAnterior { get; set; }
+    [JsonPropertyName("stock_restante")] public decimal? StockRestante { get; set; }
+    [JsonPropertyName("usuario")] public string? Usuario { get; set; }
     [JsonPropertyName("fecha_hora")] public DateTime FechaHora { get; set; }
 }
 

@@ -1,5 +1,6 @@
 @page "/conteos"
 @inject ApiClientService Api
+@inject ThermalPrintService Printer
 @inject NavigationManager Nav
 
 <div class="sap-page-header">
@@ -147,12 +148,13 @@
                     <th style="text-align:right; width:105px;">Costo $</th>
                     <th style="width:135px;">Tipo</th>
                     <th>Motivo</th>
+                    <th style="width:105px;"></th>
                 </tr>
             </thead>
             <tbody>
                 @if (_mermas.Count == 0)
                 {
-                    <tr><td colspan="7" style="text-align:center; padding:20px; color:var(--text-muted);">No hay mermas o averías registradas todavía.</td></tr>
+                    <tr><td colspan="8" style="text-align:center; padding:20px; color:var(--text-muted);">No hay mermas o averías registradas todavía.</td></tr>
                 }
                 @foreach (var m in _mermas)
                 {
@@ -164,6 +166,11 @@
                         <td class="num" style="text-align:right; color:var(--danger-text); font-weight:700;">$@m.CostoTotal.ToString("0.00")</td>
                         <td><span class="badge badge-warn">@m.Tipo</span></td>
                         <td style="font-size:12px; color:var(--text-muted);">@m.Motivo</td>
+                        <td>
+                            <button class="btn" style="padding:3px 8px; font-size:11.5px; white-space:nowrap;" @onclick="() => ImprimirMerma(m)">
+                                <i class="bi bi-printer"></i> Imprimir
+                            </button>
+                        </td>
                     </tr>
                 }
             </tbody>
@@ -226,8 +233,37 @@
     private async Task RegistrarMermaAsync()
     {
         if (string.IsNullOrWhiteSpace(_mermaMotivo)) { _mensaje = "Indica el motivo de la merma."; return; }
-        var (ok, msg) = await Api.RegistrarMermaAsync(_mermaProdId, _mermaCant, _mermaTipo, _mermaMotivo);
+        var (ok, merma, msg) = await Api.RegistrarMermaAsync(_mermaProdId, _mermaCant, _mermaTipo, _mermaMotivo);
         _mensaje = msg;
-        if (ok) { _mermaMotivo = ""; await CargarAsync(); }
+        if (ok)
+        {
+            _mermaMotivo = "";
+            if (merma is not null)
+            {
+                try
+                {
+                    Printer.ImprimirComprobanteMerma(merma, Api.CurrentUser?.NombreCompleto ?? "Admin");
+                    _mensaje = $"{msg} · Comprobante {merma.CodigoMerma ?? $"MRM-{merma.IdMerma:04d}"} enviado a impresora térmica.";
+                }
+                catch (Exception ex)
+                {
+                    _mensaje = $"{msg} · Impresora no disponible ({ex.Message}).";
+                }
+            }
+            await CargarAsync();
+        }
+    }
+
+    private void ImprimirMerma(MermaResumenDto m)
+    {
+        try
+        {
+            Printer.ImprimirComprobanteMerma(m, Api.CurrentUser?.NombreCompleto ?? "Admin");
+            _mensaje = $"Comprobante {m.CodigoMerma ?? $"MRM-{m.IdMerma:04d}"} enviado a impresora térmica.";
+        }
+        catch (Exception ex)
+        {
+            _mensaje = $"No se pudo imprimir el comprobante de merma: {ex.Message}";
+        }
     }
 }
