@@ -4,7 +4,7 @@ import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import or_
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.core.catalogos_mh import validar_correo_dte
 from app.core.database import get_db, lock_query
@@ -863,7 +863,7 @@ def listar_ventas(
     db: Session = Depends(get_db),
     _: Usuario = Depends(get_current_user),
 ):
-    query = db.query(Venta)
+    query = db.query(Venta).options(joinedload(Venta.cliente), selectinload(Venta.detalles))
     if desde:
         query = query.filter(Venta.fecha_hora >= datetime.combine(desde, time.min))
     if hasta:
@@ -910,7 +910,15 @@ def listar_ventas(
 
 @router.get("/ventas/{id_venta}")
 def obtener_detalle_venta(id_venta: int, db: Session = Depends(get_db), _: Usuario = Depends(get_current_user)):
-    v = db.query(Venta).filter(Venta.id_venta == id_venta).first()
+    v = (
+        db.query(Venta)
+        .options(
+            joinedload(Venta.cliente),
+            selectinload(Venta.detalles).joinedload(DetalleVenta.producto),
+        )
+        .filter(Venta.id_venta == id_venta)
+        .first()
+    )
     if not v:
         raise HTTPException(status_code=404, detail="Venta no encontrada.")
     meta_dte = obtener_metadatos_impresion_dte(db, v)

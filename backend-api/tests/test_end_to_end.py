@@ -1256,6 +1256,28 @@ def run_e2e():
         assert len(det_ped2["historial"]) == 5  # Nuevo + Confirmado + Preparando + ListoRetiro + Entregado
         print("[OK] 31. Cotización -> PDV (detalle + conversión automática) y trazabilidad auditable de Pedidos Web (5 estados)")
 
+        # 31b. Filtro solo_con_stock=true oculta productos con stock 0 en POS + Cache-Control CDN en catálogo web
+        r_p0 = client.post(
+            "/api/v1/productos",
+            json={
+                "nombre": "Producto Agotado Test",
+                "id_categoria": prod["id_categoria"],
+                "id_unidad_base": prod["id_unidad_base"],
+                "precio_compra": "1.00",
+                "precio_detalle": "2.00",
+                "stock_actual": "0",
+            },
+            headers=admin_headers,
+        )
+        assert r_p0.status_code == 201, r_p0.text
+        id_p0 = r_p0.json()["id_producto"]
+        lista_stock = client.get("/api/v1/productos?solo_con_stock=true", headers=admin_headers).json()
+        assert all(p["id_producto"] != id_p0 for p in lista_stock), "Producto con stock 0 apareció con solo_con_stock=true"
+        lista_todos = client.get("/api/v1/productos?solo_con_stock=false", headers=admin_headers).json()
+        assert any(p["id_producto"] == id_p0 for p in lista_todos)
+        r_cat_web = client.get("/api/v1/web/catalogo")
+        assert r_cat_web.status_code == 200 and "s-maxage=30" in (r_cat_web.headers.get("cache-control") or "")
+
         # 32. A-04: Rate limiting en /auth/login
         rate_limiter.reset()
         got_429 = False

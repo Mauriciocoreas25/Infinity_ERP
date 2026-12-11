@@ -10,7 +10,7 @@ import uuid
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import ValidationError
 from sqlalchemy import or_
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.core.catalogos_mh import (
     ACTIVIDADES_ECONOMICAS_MH,
@@ -464,7 +464,16 @@ def catalogo_web(
     destacados: bool = False,
     db: Session = Depends(get_db),
 ):
-    query = db.query(Producto).filter(Producto.estado == True, Producto.visible_web == True)
+    query = (
+        db.query(Producto)
+        .options(
+            joinedload(Producto.categoria),
+            joinedload(Producto.marca),
+            joinedload(Producto.unidad_base),
+            joinedload(Producto.unidad_empaque),
+        )
+        .filter(Producto.estado == True, Producto.visible_web == True)
+    )
     if q:
         like_term = f"%{q.strip()}%"
         query = query.filter(or_(Producto.nombre.ilike(like_term), Producto.sku_interno.ilike(like_term)))
@@ -483,6 +492,12 @@ def catalogo_web(
 def detalle_producto_web(slug: str, db: Session = Depends(get_db)):
     prod = (
         db.query(Producto)
+        .options(
+            joinedload(Producto.categoria),
+            joinedload(Producto.marca),
+            joinedload(Producto.unidad_base),
+            joinedload(Producto.unidad_empaque),
+        )
         .filter(Producto.slug == slug, Producto.estado == True, Producto.visible_web == True)
         .first()
     )
@@ -773,7 +788,7 @@ def listar_pedidos_web(
     liberados = _liberar_reservas_vencidas(db)
     if liberados > 0:
         db.commit()
-    qry = db.query(PedidoWeb)
+    qry = db.query(PedidoWeb).options(selectinload(PedidoWeb.detalles))
     if estado and estado.strip():
         qry = qry.filter(PedidoWeb.estado_pedido == estado.strip())
     if q and q.strip():
@@ -821,7 +836,15 @@ def detalle_pedido_web(
     _: Usuario = Depends(get_current_user),
 ):
     """Devuelve detalle completo, artículos de alistado, DTE vinculado y bitácora auditable de trazabilidad."""
-    p = db.query(PedidoWeb).filter(PedidoWeb.id_pedido_web == id_pedido).first()
+    p = (
+        db.query(PedidoWeb)
+        .options(
+            selectinload(PedidoWeb.detalles).joinedload(DetallePedidoWeb.producto),
+            selectinload(PedidoWeb.historial),
+        )
+        .filter(PedidoWeb.id_pedido_web == id_pedido)
+        .first()
+    )
     if not p:
         raise HTTPException(status_code=404, detail="Pedido web no encontrado.")
 

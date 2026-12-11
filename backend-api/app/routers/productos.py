@@ -7,7 +7,7 @@ import uuid
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from sqlalchemy import func, or_
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.core.config import settings
 from app.core.database import get_db
@@ -172,13 +172,19 @@ def listar_productos(
     q: str | None = Query(default=None, max_length=120),
     id_categoria: int | None = None,
     stock_bajo: bool = False,
+    solo_con_stock: bool = False,
     destacados: bool = False,
     incluir_inactivos: bool = False,
     db: Session = Depends(get_db),
     user: Usuario = Depends(get_current_user),
 ):
     show_cost = is_admin(user)
-    query = db.query(Producto)
+    query = db.query(Producto).options(
+        joinedload(Producto.categoria),
+        joinedload(Producto.marca),
+        joinedload(Producto.unidad_base),
+        joinedload(Producto.unidad_empaque),
+    )
     if not (incluir_inactivos and show_cost):
         query = query.filter(Producto.estado == True)
     if q:
@@ -196,6 +202,8 @@ def listar_productos(
         query = query.filter(Producto.es_destacado == True)
     if stock_bajo:
         query = query.filter((Producto.stock_actual - Producto.stock_reservado_web) <= Producto.stock_minimo)
+    if solo_con_stock:
+        query = query.filter((Producto.stock_actual - Producto.stock_reservado_web) > 0)
 
     items = query.order_by(Producto.estado.desc(), Producto.nombre).limit(300).all()
     return [map_producto(p, include_cost=show_cost) for p in items]
@@ -210,6 +218,12 @@ def buscar_por_codigo(
     code = codigo.strip()
     prod = (
         db.query(Producto)
+        .options(
+            joinedload(Producto.categoria),
+            joinedload(Producto.marca),
+            joinedload(Producto.unidad_base),
+            joinedload(Producto.unidad_empaque),
+        )
         .filter(
             Producto.estado == True,
             or_(Producto.codigo_barras == code, Producto.sku_interno == code),

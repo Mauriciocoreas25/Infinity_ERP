@@ -98,17 +98,52 @@ def ensure_schema_upgrades() -> None:
         ("ventas", "bien_titulo_remision", "VARCHAR(4) NULL", "VARCHAR(4) NULL"),
     ]
 
+    indexes: list[tuple[str, str, str]] = [
+        ("idx_productos_estado_nombre", "productos", "(estado, nombre)"),
+        ("idx_productos_categoria", "productos", "(id_categoria)"),
+        ("idx_productos_codigo_barras", "productos", "(codigo_barras)"),
+        ("idx_productos_web_visible", "productos", "(estado, visible_web, es_destacado)"),
+        ("idx_ventas_fecha_estado", "ventas", "(fecha_hora DESC, estado)"),
+        ("idx_ventas_corte_estado", "ventas", "(id_corte, estado)"),
+        ("idx_ventas_cliente", "ventas", "(id_cliente)"),
+        ("idx_ventas_dte_estado", "ventas", "(dte_estado, dte_tipo)"),
+        ("idx_detalle_ventas_venta", "detalle_ventas", "(id_venta)"),
+        ("idx_detalle_ventas_producto", "detalle_ventas", "(id_producto)"),
+        ("idx_kardex_prod_fecha", "kardex_inventario", "(id_producto, fecha_hora DESC)"),
+        ("idx_mov_caja_corte", "movimientos_caja", "(id_corte, fecha_hora)"),
+        ("idx_abonos_cxc_corte", "abonos_cxc", "(id_corte, metodo_pago)"),
+        ("idx_cxc_estado", "cuentas_por_cobrar", "(estado)"),
+        ("idx_cxp_estado", "cuentas_por_pagar", "(estado)"),
+        ("idx_pedidos_web_cliente_fecha", "pedidos_web", "(id_cliente, fecha_creacion DESC)"),
+        ("idx_pedidos_web_estado", "pedidos_web", "(estado_pedido, fecha_creacion DESC)"),
+        ("idx_cotizaciones_fecha", "cotizaciones", "(fecha_emision DESC)"),
+        ("idx_bitacora_fecha", "bitacora_auditoria", "(fecha_hora DESC)"),
+    ]
+
+    cols_cache: dict[str, set[str]] = {}
     with engine.begin() as conn:
         for table_name, col_name, pg_def, sqlite_def in upgrades:
             if table_name not in tables:
                 continue
-            existing_cols = {c["name"] for c in inspector.get_columns(table_name)}
-            if col_name in existing_cols:
+            if table_name not in cols_cache:
+                cols_cache[table_name] = {c["name"] for c in inspector.get_columns(table_name)}
+            if col_name in cols_cache[table_name]:
                 continue
             if dialect == "postgresql":
                 conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN IF NOT EXISTS {col_name} {pg_def}"))
             else:
                 conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {sqlite_def}"))
+            cols_cache[table_name].add(col_name)
+
+        # Crea índices B-Tree idempotentes para mantener lecturas < 5ms incluso en Supabase Free Tier
+        for idx_name, table_name, cols_expr in indexes:
+            if table_name not in tables:
+                continue
+            try:
+                with conn.begin_nested():
+                    conn.execute(text(f"CREATE INDEX IF NOT EXISTS {idx_name} ON {table_name} {cols_expr}"))
+            except Exception:
+                pass
 
         # Sincroniza secuencias SERIAL en PostgreSQL usando la PK real introspeccionada (evita UniqueViolation)
         if dialect == "postgresql":

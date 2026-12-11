@@ -169,11 +169,15 @@ public sealed class ApiClientService : IDisposable
         }
     }
 
-    public async Task<List<ProductoDto>> BuscarProductosAsync(string? q = null, bool stockBajo = false, bool incluirInactivos = false)
+    public async Task<List<ProductoDto>> BuscarProductosAsync(
+        string? q = null,
+        bool stockBajo = false,
+        bool incluirInactivos = false,
+        bool soloConStock = false)
     {
         try
         {
-            var query = $"{BaseUrl}/api/v1/productos?stock_bajo={stockBajo.ToString().ToLowerInvariant()}&incluir_inactivos={incluirInactivos.ToString().ToLowerInvariant()}";
+            var query = $"{BaseUrl}/api/v1/productos?stock_bajo={stockBajo.ToString().ToLowerInvariant()}&incluir_inactivos={incluirInactivos.ToString().ToLowerInvariant()}&solo_con_stock={soloConStock.ToString().ToLowerInvariant()}";
             if (!string.IsNullOrWhiteSpace(q)) query += $"&q={Uri.EscapeDataString(q)}";
             var resp = await _http.GetAsync(query);
             if (resp.StatusCode == HttpStatusCode.Unauthorized) { ClearSessionLocal(); return new(); }
@@ -185,7 +189,8 @@ public sealed class ApiClientService : IDisposable
         catch
         {
             IsOnline = false;
-            return _offlineDb.BuscarCatalogoLocal(q);
+            var local = _offlineDb.BuscarCatalogoLocal(q);
+            return soloConStock ? local.Where(p => p.StockDisponible > 0).ToList() : local;
         }
     }
 

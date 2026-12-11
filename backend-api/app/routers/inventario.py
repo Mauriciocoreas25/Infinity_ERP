@@ -6,7 +6,7 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import or_
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.core.database import get_db, lock_query
 from app.core.financial import round2, round3, round4
@@ -56,7 +56,13 @@ def _recalcular_totales_sesion(db: Session, sesion: SesionConteo) -> None:
 
 @router.get("/conteos")
 def listar_conteos(db: Session = Depends(get_db), _: Usuario = Depends(get_current_user)):
-    rows = db.query(SesionConteo).order_by(SesionConteo.fecha_inicio.desc()).limit(50).all()
+    rows = (
+        db.query(SesionConteo)
+        .options(joinedload(SesionConteo.categoria))
+        .order_by(SesionConteo.fecha_inicio.desc())
+        .limit(50)
+        .all()
+    )
     return [
         {
             "id_sesion_conteo": s.id_sesion_conteo,
@@ -267,7 +273,13 @@ def aplicar_ajuste_conteo(
 
 @router.get("/mermas")
 def listar_mermas(db: Session = Depends(get_db), _: Usuario = Depends(get_current_user)):
-    rows = db.query(Merma).order_by(Merma.fecha_hora.desc()).limit(100).all()
+    rows = (
+        db.query(Merma)
+        .options(joinedload(Merma.producto).joinedload(Producto.unidad_base))
+        .order_by(Merma.fecha_hora.desc())
+        .limit(100)
+        .all()
+    )
     user_ids = {m.id_usuario_registra for m in rows if m.id_usuario_registra}
     umap = (
         {u.id_usuario: u.nombre_completo for u in db.query(Usuario).filter(Usuario.id_usuario.in_(user_ids)).all()}

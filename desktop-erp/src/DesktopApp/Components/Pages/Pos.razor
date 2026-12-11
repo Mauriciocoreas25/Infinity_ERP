@@ -1087,9 +1087,10 @@
         ? 0m
         : FinancialRoundingHelper.Round2(Math.Max(0m, _cantidadEnCaptura) * _precioCaptura);
 
-    // Buscador Modal (Espacio)
+    // Buscador Modal (Espacio) — carga 1 sola vez y filtra en RAM (0 consultas por tecla)
     private bool _mostrarBuscador;
     private string _terminoBuscador = "";
+    private List<ProductoDto> _catalogoBuscador = new();
     private List<ProductoDto> _resultadosBuscador = new();
     private int _indiceBuscador;
 
@@ -1493,21 +1494,41 @@
     }
 
     // === MODAL BUSCADOR SCROLLEABLE (BARRA ESPACIADORA) ===
+    private bool RequiereStockEnBuscador => _tipoDocActivo.Codigo is not ("NotaCredito" or "NotaDebito" or "Cotizacion");
+
     private async Task AbrirBuscadorModalAsync(string terminoInicial)
     {
         _terminoBuscador = terminoInicial;
         _indiceBuscador = 0;
         _mostrarBuscador = true;
-        _resultadosBuscador = await Api.BuscarProductosAsync(_terminoBuscador);
+        // Una sola consulta filtrada en SQL (solo_con_stock=true en ventas; false en devoluciones/cotizaciones)
+        _catalogoBuscador = await Api.BuscarProductosAsync(q: null, stockBajo: false, incluirInactivos: false, soloConStock: RequiereStockEnBuscador);
+        FiltrarBuscadorLocal();
         StateHasChanged();
         await JS.InvokeVoidAsync("posShortcuts.focusById", "modal-search-input");
     }
 
-    private async Task OnTerminoBuscadorInput(ChangeEventArgs e)
+    private void OnTerminoBuscadorInput(ChangeEventArgs e)
     {
         _terminoBuscador = e.Value?.ToString() ?? "";
         _indiceBuscador = 0;
-        _resultadosBuscador = await Api.BuscarProductosAsync(_terminoBuscador);
+        FiltrarBuscadorLocal();
+    }
+
+    private void FiltrarBuscadorLocal()
+    {
+        var q = _terminoBuscador.Trim();
+        IEnumerable<ProductoDto> baseList = _catalogoBuscador;
+        if (RequiereStockEnBuscador)
+            baseList = baseList.Where(p => p.StockDisponible > 0);
+        if (!string.IsNullOrWhiteSpace(q))
+        {
+            baseList = baseList.Where(p =>
+                p.Nombre.Contains(q, StringComparison.OrdinalIgnoreCase)
+                || p.SkuInterno.Contains(q, StringComparison.OrdinalIgnoreCase)
+                || (!string.IsNullOrWhiteSpace(p.CodigoBarras) && p.CodigoBarras.Contains(q, StringComparison.OrdinalIgnoreCase)));
+        }
+        _resultadosBuscador = baseList.Take(100).ToList();
     }
 
     private void OnBuscadorKeyDown(KeyboardEventArgs e)

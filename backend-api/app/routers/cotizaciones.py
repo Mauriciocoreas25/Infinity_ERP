@@ -3,7 +3,7 @@ from decimal import Decimal
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.core.database import get_db, lock_query
 from app.core.financial import round2, round3, round4
@@ -32,7 +32,13 @@ def listar_cotizaciones(
     db: Session = Depends(get_db),
     _: Usuario = Depends(get_current_user),
 ):
-    rows = db.query(Cotizacion).order_by(Cotizacion.fecha_emision.desc()).limit(limit).all()
+    rows = (
+        db.query(Cotizacion)
+        .options(selectinload(Cotizacion.detalles))
+        .order_by(Cotizacion.fecha_emision.desc())
+        .limit(limit)
+        .all()
+    )
     hoy = date.today()
     resultado = []
     for c in rows:
@@ -63,7 +69,19 @@ def obtener_detalle_cotizacion(
     _: Usuario = Depends(get_current_user),
 ):
     """Devuelve el detalle completo de la cotización para cargarla directamente en el Punto de Venta."""
-    c = db.query(Cotizacion).filter(Cotizacion.id_cotizacion == id_cotizacion).first()
+    c = (
+        db.query(Cotizacion)
+        .options(
+            selectinload(Cotizacion.detalles)
+            .joinedload(DetalleCotizacion.producto)
+            .joinedload(Producto.unidad_base),
+            selectinload(Cotizacion.detalles)
+            .joinedload(DetalleCotizacion.producto)
+            .joinedload(Producto.unidad_empaque),
+        )
+        .filter(Cotizacion.id_cotizacion == id_cotizacion)
+        .first()
+    )
     if not c:
         raise HTTPException(status_code=404, detail="Cotización no encontrada.")
     hoy = date.today()

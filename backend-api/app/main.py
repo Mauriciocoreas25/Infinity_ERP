@@ -60,6 +60,15 @@ async def security_headers_middleware(request: Request, call_next):
         response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     if request.url.path.startswith("/api/v1/auth") or request.url.path.startswith("/api/v1/reportes"):
         response.headers["Cache-Control"] = "no-store"
+    elif (
+        request.method == "GET"
+        and response.status_code == 200
+        and request.url.path.startswith(
+            ("/api/v1/web/catalogo", "/api/v1/web/productos/", "/api/v1/categorias", "/api/v1/marcas", "/api/v1/unidades-medida")
+        )
+    ):
+        # Cache CDN corto en Vercel Edge para proteger la cuota gratuita de Supabase en picos de tienda web
+        response.headers["Cache-Control"] = "public, max-age=15, s-maxage=30, stale-while-revalidate=60"
     return response
 
 
