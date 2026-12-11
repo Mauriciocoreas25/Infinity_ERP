@@ -290,9 +290,14 @@ def run_e2e():
         assert float(cx["efectivo_esperado"]) == 128.88, cx
         assert isinstance(cx["desglose_documentos"], list) and any(d["tipo"] == "Ticket" and d["cantidad"] >= 2 for d in cx["desglose_documentos"])
         assert cx["desglose_dte"] is not None and isinstance(cx["movimientos_detalle"], list)
-        r_z = client.post("/api/v1/caja/cerrar-z", json={"monto_fisico_contado": "128.88"}, headers=admin_headers)
+        r_z = client.post(
+            "/api/v1/caja/cerrar-z",
+            json={"monto_fisico_contado": "128.88", "detalle_arqueo_json": {"B20": 6, "B5": 1, "B1": 3, "M025": 3, "M010": 1, "M001": 3}},
+            headers=admin_headers,
+        )
         assert r_z.status_code == 200 and float(r_z.json()["diferencia"]) == 0.00
         assert r_z.json()["resumen"] is not None and r_z.json()["resumen"]["estado"] == "Cerrada"
+        assert r_z.json()["resumen"]["detalle_arqueo_json"]["B20"] == 6
         print("[OK] 9. Corte X y Corte Z detallados y cuadrados exactos ($128.88, diferencia $0.00)")
 
         # 10. Conteo físico -> Escaneo -> Ajuste perpetuo Admin

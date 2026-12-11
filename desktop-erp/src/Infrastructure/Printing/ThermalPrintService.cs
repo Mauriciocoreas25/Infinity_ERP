@@ -811,14 +811,17 @@ public sealed class ThermalPrintService
         decimal? montoFisicoContado = null,
         decimal? diferencia = null,
         string? impresoraNombre = null,
-        int anchoMm = 80)
+        int anchoMm = 80,
+        Dictionary<string, int>? detalleArqueo = null)
     {
         bool esCorteZ = string.Equals(tipoCorte, "Z", StringComparison.OrdinalIgnoreCase);
         var fechaAp = ConvertirAHoraElSalvador(corte.FechaApertura);
         var fechaImpresion = ConvertirAHoraElSalvador(esCorteZ ? corte.FechaCierre : null);
+        var arqueoEfectivo = detalleArqueo ?? corte.DetalleArqueoJson;
+        var arqueoCount = arqueoEfectivo?.Count(kv => kv.Value > 0) ?? 0;
         var movCount = corte.MovimientosDetalle?.Count ?? 0;
         var docCount = corte.DesgloseDocumentos?.Count ?? 0;
-        int alturaEst = 1150 + (docCount * 42) + (movCount * 40) + (esCorteZ ? 120 : 0);
+        int alturaEst = 1180 + (docCount * 42) + (movCount * 40) + (arqueoCount * 24) + (esCorteZ ? 140 : 0);
 
         ImprimirDocumentoOperativoTermico(
             $"CORTE-{tipoCorte.ToUpperInvariant()}-TURNO-{corte.IdCorte}",
@@ -933,11 +936,46 @@ public sealed class ThermalPrintService
 
                 var contadoFinal = montoFisicoContado ?? corte.MontoFisicoContado;
                 var difFinal = diferencia ?? (contadoFinal.HasValue ? contadoFinal.Value - corte.EfectivoEsperado : (decimal?)null);
+
+                // 7B. DETALLE DE CONTEO DE BILLETES Y MONEDAS (ARQUEO)
+                if (arqueoEfectivo is { Count: > 0 } && arqueoEfectivo.Values.Any(v => v > 0))
+                {
+                    (string Key, string Label, decimal Val, bool EsBillete)[] denoms =
+                    [
+                        ("B100", "Billete $100.00", 100m, true),
+                        ("B50",  "Billete $50.00",   50m, true),
+                        ("B20",  "Billete $20.00",   20m, true),
+                        ("B10",  "Billete $10.00",   10m, true),
+                        ("B5",   "Billete $5.00",     5m, true),
+                        ("B1",   "Billete $1.00",     1m, true),
+                        ("M1",   "Moneda  $1.00",     1m, false),
+                        ("M025", "Moneda  $0.25",  0.25m, false),
+                        ("M010", "Moneda  $0.10",  0.10m, false),
+                        ("M005", "Moneda  $0.05",  0.05m, false),
+                        ("M001", "Moneda  $0.01",  0.01m, false),
+                    ];
+                    c.Rule();
+                    c.Left("DETALLE DE ARQUEO (BILLETES Y MONEDAS)", c.FontSection, 1.5f);
+                    decimal subBill = 0m, subMon = 0m;
+                    foreach (var d in denoms)
+                    {
+                        if (arqueoEfectivo.TryGetValue(d.Key, out var qty) && qty > 0)
+                        {
+                            var sub = decimal.Round(qty * d.Val, 2, MidpointRounding.AwayFromZero);
+                            if (d.EsBillete) subBill += sub; else subMon += sub;
+                            c.KeyValue($"{d.Label} x {qty}", $"${sub:0.00}", c.FontMono, c.FontMonoBold, 1f);
+                        }
+                    }
+                    c.KeyValue("Subtotal Billetes:", $"${subBill:0.00}", c.FontRegular, c.FontMono, 1f);
+                    c.KeyValue("Subtotal Monedas:", $"${subMon:0.00}", c.FontRegular, c.FontMono, 1.5f);
+                }
+
                 if (esCorteZ || contadoFinal.HasValue)
                 {
                     var contadoVal = contadoFinal ?? corte.EfectivoEsperado;
                     var difVal = difFinal ?? 0m;
                     var difTag = difVal == 0m ? "CUADRADO" : (difVal > 0m ? "SOBRANTE" : "FALTANTE");
+                    c.Rule();
                     c.KeyValue("EFECTIVO CONTADO:", $"${contadoVal:0.00}", c.FontTotal, c.FontTotal, 2f);
                     c.KeyValue($"DIFERENCIA ({difTag}):", $"{difVal:+$0.00;-$0.00;$0.00}", c.FontSection, c.FontMonoBold, 2f);
                     c.Left($"SON: {MontoEnLetrasEs(contadoVal)}", c.FontRegular, 3f);

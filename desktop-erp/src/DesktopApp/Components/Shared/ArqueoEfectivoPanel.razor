@@ -1,0 +1,217 @@
+@using System.Globalization
+
+<div style="background:#FAF9F5; border:1px solid var(--border-strong); border-radius:10px; padding:12px;">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; flex-wrap:wrap; gap:8px;">
+        <div>
+            <b style="font-size:13px; color:var(--text-main);">
+                <i class="bi bi-cash-stack" style="color:var(--primary);"></i> Conteo Físico de Efectivo (Billetes y Monedas USD)
+            </b>
+            <div style="font-size:11.5px; color:var(--text-muted);">Ingresa la cantidad de cada denominación en gaveta; el total y la diferencia se calculan al instante.</div>
+        </div>
+        <div style="display:flex; gap:6px; align-items:center;">
+            <label style="font-size:11.5px; display:flex; align-items:center; gap:4px; cursor:pointer; color:var(--text-muted);">
+                <input type="checkbox" checked="@_modoManual" @onchange="OnToggleModoManual" /> Monto manual
+            </label>
+            @if (!_modoManual)
+            {
+                <button type="button" class="btn" style="padding:3px 9px; font-size:11px;" @onclick="LimpiarAsync">Limpiar</button>
+            }
+        </div>
+    </div>
+
+    @if (!_modoManual)
+    {
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+            <!-- COLUMNA BILLETES -->
+            <div style="background:#fff; border:1px solid var(--border-color); border-radius:8px; padding:8px 10px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; padding-bottom:4px; border-bottom:1px solid var(--border-subtle);">
+                    <span style="font-size:11.5px; font-weight:800; color:var(--primary); text-transform:uppercase;">Billetes</span>
+                    <span class="mono" style="font-size:12px; font-weight:800;">$@TotalBilletes.ToString("0.00")</span>
+                </div>
+                @foreach (var item in _billetes)
+                {
+                    var key = item.Clave;
+                    var cant = ObtenerCantidad(key);
+                    var sub = FinancialRoundingHelper.Round2(cant * item.Valor);
+                    <div style="display:grid; grid-template-columns:92px 74px 1fr; gap:6px; align-items:center; margin-bottom:5px;">
+                        <span class="mono" style="font-size:12.5px; font-weight:700; color:var(--text-main);">@item.Etiqueta</span>
+                        <input class="input num"
+                               style="padding:4px 6px; font-size:12.5px; font-weight:700; text-align:center;"
+                               type="number"
+                               min="0"
+                               max="100000"
+                               step="1"
+                               value="@(cant == 0 ? "" : cant.ToString(CultureInfo.InvariantCulture))"
+                               placeholder="0"
+                               @oninput="e => OnCantidadInputAsync(key, e.Value?.ToString())" />
+                        <span class="mono" style="text-align:right; font-size:12px; color:@(sub > 0 ? "var(--text-main)" : "var(--text-muted)"); font-weight:@(sub > 0 ? "700" : "400");">
+                            $@sub.ToString("0.00")
+                        </span>
+                    </div>
+                }
+            </div>
+
+            <!-- COLUMNA MONEDAS -->
+            <div style="background:#fff; border:1px solid var(--border-color); border-radius:8px; padding:8px 10px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; padding-bottom:4px; border-bottom:1px solid var(--border-subtle);">
+                    <span style="font-size:11.5px; font-weight:800; color:var(--accent-gold); text-transform:uppercase;">Monedas</span>
+                    <span class="mono" style="font-size:12px; font-weight:800;">$@TotalMonedas.ToString("0.00")</span>
+                </div>
+                @foreach (var item in _monedas)
+                {
+                    var key = item.Clave;
+                    var cant = ObtenerCantidad(key);
+                    var sub = FinancialRoundingHelper.Round2(cant * item.Valor);
+                    <div style="display:grid; grid-template-columns:92px 74px 1fr; gap:6px; align-items:center; margin-bottom:5px;">
+                        <span class="mono" style="font-size:12.5px; font-weight:700; color:var(--text-main);">@item.Etiqueta</span>
+                        <input class="input num"
+                               style="padding:4px 6px; font-size:12.5px; font-weight:700; text-align:center;"
+                               type="number"
+                               min="0"
+                               max="100000"
+                               step="1"
+                               value="@(cant == 0 ? "" : cant.ToString(CultureInfo.InvariantCulture))"
+                               placeholder="0"
+                               @oninput="e => OnCantidadInputAsync(key, e.Value?.ToString())" />
+                        <span class="mono" style="text-align:right; font-size:12px; color:@(sub > 0 ? "var(--text-main)" : "var(--text-muted)"); font-weight:@(sub > 0 ? "700" : "400");">
+                            $@sub.ToString("0.00")
+                        </span>
+                    </div>
+                }
+                <div style="margin-top:8px; padding-top:6px; border-top:1px dashed var(--border-color); font-size:11px; color:var(--text-muted); display:flex; justify-content:space-between;">
+                    <span>Piezas contadas:</span>
+                    <b class="mono">@_cantidades.Values.Sum()</b>
+                </div>
+            </div>
+        </div>
+    }
+    else
+    {
+        <div style="background:#fff; border:1px solid var(--border-color); border-radius:8px; padding:10px;">
+            <label style="font-size:12px; font-weight:700; display:block; margin-bottom:4px;">Monto Físico Total Contado en Gaveta ($)</label>
+            <input class="input num"
+                   style="font-size:20px; font-weight:800;"
+                   type="number"
+                   step="0.01"
+                   min="0"
+                   value="@_montoManual.ToString("0.00", CultureInfo.InvariantCulture)"
+                   @oninput="OnMontoManualInputAsync" />
+        </div>
+    }
+
+    <!-- RESUMEN COMPARATIVO EN VIVO -->
+    @{
+        var totalContado = TotalGeneral;
+        var diferencia = FinancialRoundingHelper.Round2(totalContado - EfectivoEsperado);
+        var etiquetaDif = diferencia == 0m ? "CUADRADO" : (diferencia > 0m ? "SOBRANTE" : "FALTANTE");
+        var colorDif = diferencia == 0m ? "var(--primary)" : "var(--danger-text)";
+    }
+    <div style="margin-top:10px; background:#fff; border:1px solid var(--border-strong); border-radius:8px; padding:10px 12px; display:grid; grid-template-columns:1fr 1fr 1fr; gap:10px; align-items:center;">
+        <div>
+            <div style="font-size:10.5px; font-weight:700; color:var(--text-muted); text-transform:uppercase;">Esperado en Sistema</div>
+            <div class="mono" style="font-size:16px; font-weight:800; color:var(--text-main);">$@EfectivoEsperado.ToString("0.00")</div>
+        </div>
+        <div>
+            <div style="font-size:10.5px; font-weight:700; color:var(--text-muted); text-transform:uppercase;">Total Contado</div>
+            <div class="mono" style="font-size:18px; font-weight:800; color:var(--primary);">$@totalContado.ToString("0.00")</div>
+        </div>
+        <div style="text-align:right;">
+            <div style="font-size:10.5px; font-weight:700; color:var(--text-muted); text-transform:uppercase;">Diferencia (@etiquetaDif)</div>
+            <div class="mono" style="font-size:16px; font-weight:800; color:@colorDif;">$@diferencia.ToString("+0.00;-0.00;0.00")</div>
+        </div>
+    </div>
+</div>
+
+@code {
+    public sealed record DenominacionUsd(string Clave, string Etiqueta, decimal Valor, bool EsBillete);
+
+    private static readonly List<DenominacionUsd> _billetes =
+    [
+        new("B100", "$100.00", 100m, true),
+        new("B50",  "$50.00",   50m, true),
+        new("B20",  "$20.00",   20m, true),
+        new("B10",  "$10.00",   10m, true),
+        new("B5",   "$5.00",     5m, true),
+        new("B1",   "$1.00",     1m, true),
+    ];
+
+    private static readonly List<DenominacionUsd> _monedas =
+    [
+        new("M1",   "$1.00 Mon.", 1.00m, false),
+        new("M025", "$0.25 Cora", 0.25m, false),
+        new("M010", "$0.10",      0.10m, false),
+        new("M005", "$0.05",      0.05m, false),
+        new("M001", "$0.01",      0.01m, false),
+    ];
+
+    [Parameter] public decimal EfectivoEsperado { get; set; }
+    [Parameter] public EventCallback<(decimal Total, Dictionary<string, int>? Detalle)> OnCambio { get; set; }
+
+    private readonly Dictionary<string, int> _cantidades = new();
+    private bool _modoManual;
+    private decimal _montoManual;
+
+    private int ObtenerCantidad(string clave) => _cantidades.TryGetValue(clave, out var v) ? v : 0;
+
+    private decimal TotalBilletes => FinancialRoundingHelper.Round2(
+        _billetes.Sum(b => ObtenerCantidad(b.Clave) * b.Valor));
+
+    private decimal TotalMonedas => FinancialRoundingHelper.Round2(
+        _monedas.Sum(m => ObtenerCantidad(m.Clave) * m.Valor));
+
+    private decimal TotalGeneral => _modoManual
+        ? FinancialRoundingHelper.Round2(Math.Max(0m, _montoManual))
+        : FinancialRoundingHelper.Round2(TotalBilletes + TotalMonedas);
+
+    public async Task ResetearAsync()
+    {
+        _cantidades.Clear();
+        _modoManual = false;
+        _montoManual = 0m;
+        await NotificarAsync();
+    }
+
+    private async Task LimpiarAsync()
+    {
+        _cantidades.Clear();
+        await NotificarAsync();
+    }
+
+    private async Task OnToggleModoManual(ChangeEventArgs e)
+    {
+        _modoManual = e.Value is bool b && b;
+        if (_modoManual)
+            _montoManual = TotalBilletes + TotalMonedas > 0 ? TotalBilletes + TotalMonedas : EfectivoEsperado;
+        await NotificarAsync();
+    }
+
+    private async Task OnCantidadInputAsync(string clave, string? raw)
+    {
+        if (int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) && parsed > 0)
+            _cantidades[clave] = Math.Min(100000, parsed);
+        else
+            _cantidades.Remove(clave);
+        await NotificarAsync();
+    }
+
+    private async Task OnMontoManualInputAsync(ChangeEventArgs e)
+    {
+        if (decimal.TryParse(e.Value?.ToString(), NumberStyles.Any, CultureInfo.InvariantCulture, out var val) && val >= 0)
+            _montoManual = val;
+        else
+            _montoManual = 0m;
+        await NotificarAsync();
+    }
+
+    private Task NotificarAsync()
+    {
+        Dictionary<string, int>? detalle = null;
+        if (!_modoManual && _cantidades.Count > 0)
+        {
+            detalle = _cantidades
+                .Where(kv => kv.Value > 0)
+                .ToDictionary(kv => kv.Key, kv => kv.Value);
+        }
+        return OnCambio.InvokeAsync((TotalGeneral, detalle));
+    }
+}

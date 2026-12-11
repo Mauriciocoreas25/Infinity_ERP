@@ -236,6 +236,7 @@ def calcular_resumen_corte(db: Session, corte: CorteCaja) -> dict:
         "efectivo_esperado": efectivo_esperado,
         "monto_fisico_contado": round2(corte.monto_fisico_contado) if corte.monto_fisico_contado is not None else None,
         "diferencia": round2(corte.diferencia) if corte.diferencia is not None else Decimal("0.00"),
+        "detalle_arqueo_json": corte.detalle_arqueo_json,
         "desglose_documentos": desglose_documentos,
         "desglose_dte": {
             "procesados": dte_procesados,

@@ -253,6 +253,7 @@ public sealed class ResumenCorteDto
     [JsonPropertyName("efectivo_esperado")] public decimal EfectivoEsperado { get; set; }
     [JsonPropertyName("monto_fisico_contado")] public decimal? MontoFisicoContado { get; set; }
     [JsonPropertyName("diferencia")] public decimal Diferencia { get; set; }
+    [JsonPropertyName("detalle_arqueo_json")] public Dictionary<string, int>? DetalleArqueoJson { get; set; }
     [JsonPropertyName("desglose_documentos")] public List<DesgloseDocumentoCorteDto> DesgloseDocumentos { get; set; } = new();
     [JsonPropertyName("desglose_dte")] public DesgloseDteCorteDto? DesgloseDte { get; set; }
     [JsonPropertyName("movimientos_detalle")] public List<MovimientoCajaDetalleDto> MovimientosDetalle { get; set; } = new();

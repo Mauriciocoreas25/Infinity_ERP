@@ -52,7 +52,6 @@
 else if (_caja.Corte is not null)
 {
     var c = _caja.Corte;
-    var dif = _montoFisico - c.EfectivoEsperado;
 
     <div class="kpi-grid" style="margin-bottom:14px;">
         <div class="sap-tile tile-neutral">
@@ -91,8 +90,8 @@ else if (_caja.Corte is not null)
                         }
                     </span>
                 </div>
-                <button class="btn btn-primary" @onclick="ImprimirCorteX">
-                    <i class="bi bi-printer"></i> Imprimir Corte X (80mm)
+                <button class="btn btn-primary" @onclick="AbrirModalConteoCorteX">
+                    <i class="bi bi-cash-stack"></i> Contar Fondo e Imprimir Corte X
                 </button>
             </div>
 
@@ -167,24 +166,65 @@ else if (_caja.Corte is not null)
 
         <!-- Cierre Definitivo Corte Z -->
         <div class="card">
-            <h3 style="margin-top:0; color:var(--danger-text);">Ejecutar Corte Z (Cierre Definitivo del Turno)</h3>
-            <div style="display:grid; grid-template-columns:260px 1fr auto; gap:14px; align-items:end;">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
                 <div>
-                    <label style="font-size:12px; font-weight:700; display:block; margin-bottom:4px;">Efectivo Físico Contado en Arqueo ($)</label>
-                    <input class="input num" style="font-size:18px; font-weight:800;" type="number" step="0.01" @bind="_montoFisico" />
-                </div>
-                <div style="font-size:14px; font-weight:700; padding-bottom:8px;">
-                    Diferencia (@(dif == 0 ? "CUADRADO" : (dif > 0 ? "SOBRANTE" : "FALTANTE"))):
-                    <span class="num" style="color:@(dif == 0 ? "var(--primary)" : "var(--danger-text)")">
-                        $@dif.ToString("+0.00;-0.00;0.00")
+                    <h3 style="margin:0; color:var(--danger-text);">Ejecutar Corte Z (Cierre Definitivo del Turno)</h3>
+                    <span style="font-size:12.5px; color:var(--text-muted);">
+                        Abre el conteo guiado de billetes y monedas USD antes de cerrar el turno e imprimir el Corte Z oficial.
                     </span>
                 </div>
-                <button class="btn btn-danger" @onclick="CerrarTurnoZAsync">
-                    <i class="bi bi-printer"></i> Confirmar Cierre e Imprimir Corte Z
+                <button class="btn btn-danger" @onclick="AbrirModalConteoCorteZ">
+                    <i class="bi bi-cash-coin"></i> Iniciar Conteo de Fondo y Cerrar Corte Z
                 </button>
             </div>
         </div>
     </div>
+
+    <!-- MODAL DE CONTEO DE FONDO (BILLETES Y MONEDAS) PARA CORTE X O CORTE Z -->
+    @if (_mostrarModalArqueo)
+    {
+        var esZ = _tipoArqueoModal == "Z";
+        var difModal = FinancialRoundingHelper.Round2(_montoContadoModal - c.EfectivoEsperado);
+        <div class="modal-backdrop">
+            <div class="modal-card" style="width:650px; max-height:92vh; overflow-y:auto;">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+                    <div>
+                        <h3 style="margin:0; color:@(esZ ? "var(--danger-text)" : "var(--text-main)");">
+                            @(esZ ? $"Corte Z — Conteo de Fondo (Turno #{c.IdCorte})" : $"Corte X — Conteo de Fondo (Turno #{c.IdCorte})")
+                        </h3>
+                        <span style="font-size:12px; color:var(--text-muted);">
+                            Ingresa la cantidad de cada billete y moneda en gaveta antes de lanzar el corte.
+                        </span>
+                    </div>
+                    <button class="btn" @onclick="() => _mostrarModalArqueo = false">Cancelar</button>
+                </div>
+
+                <ArqueoEfectivoPanel EfectivoEsperado="@c.EfectivoEsperado" OnCambio="OnArqueoModalCambio" />
+
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-top:14px;">
+                    @if (!esZ)
+                    {
+                        <button class="btn" @onclick="ImprimirCorteXSinArqueo">Imprimir Corte X sin conteo</button>
+                        <button class="btn btn-primary" @onclick="ImprimirCorteXConArqueo">
+                            <i class="bi bi-printer"></i> Imprimir Corte X con Arqueo (80mm)
+                        </button>
+                    }
+                    else
+                    {
+                        <span style="font-size:12px; font-weight:700; color:@(difModal == 0 ? "var(--primary)" : "var(--danger-text)")">
+                            Diferencia a registrar: $@difModal.ToString("+0.00;-0.00;0.00")
+                        </span>
+                        <div style="display:flex; gap:8px;">
+                            <button class="btn" @onclick="() => _mostrarModalArqueo = false">Cancelar</button>
+                            <button class="btn btn-danger" @onclick="ConfirmarCerrarTurnoZModalAsync">
+                                <i class="bi bi-printer"></i> Confirmar Cierre e Imprimir Corte Z
+                            </button>
+                        </div>
+                    }
+                </div>
+            </div>
+        </div>
+    }
 }
 
 @code {
@@ -192,6 +232,10 @@ else if (_caja.Corte is not null)
     private CierreCorteZRespuestaDto? _ultimoCierreZ;
     private decimal _fondoInicial = 50.00m;
     private decimal _montoFisico;
+    private bool _mostrarModalArqueo;
+    private string _tipoArqueoModal = "Z";
+    private decimal _montoContadoModal;
+    private Dictionary<string, int>? _detalleArqueoModal;
     private string _mensaje = "";
     private bool _mensajeOk = true;
 
@@ -205,6 +249,40 @@ else if (_caja.Corte is not null)
     {
         _caja = await Api.ObtenerCajaActivaAsync();
         if (_caja?.Corte is not null) _montoFisico = _caja.Corte.EfectivoEsperado;
+    }
+
+    private void AbrirModalConteoCorteX()
+    {
+        _tipoArqueoModal = "X";
+        _montoContadoModal = 0m;
+        _detalleArqueoModal = null;
+        _mostrarModalArqueo = true;
+    }
+
+    private void AbrirModalConteoCorteZ()
+    {
+        _tipoArqueoModal = "Z";
+        _montoContadoModal = 0m;
+        _detalleArqueoModal = null;
+        _mostrarModalArqueo = true;
+    }
+
+    private void OnArqueoModalCambio((decimal Total, Dictionary<string, int>? Detalle) res)
+    {
+        _montoContadoModal = res.Total;
+        _detalleArqueoModal = res.Detalle;
+    }
+
+    private void ImprimirCorteXSinArqueo()
+    {
+        _mostrarModalArqueo = false;
+        ImprimirCorteX(null, null);
+    }
+
+    private void ImprimirCorteXConArqueo()
+    {
+        _mostrarModalArqueo = false;
+        ImprimirCorteX(_montoContadoModal, _detalleArqueoModal);
     }
 
     private async Task AbrirTurnoAsync()
@@ -232,12 +310,18 @@ else if (_caja.Corte is not null)
         }
     }
 
-    private void ImprimirCorteX()
+    private void ImprimirCorteX(decimal? montoContado, Dictionary<string, int>? detalleArqueo)
     {
         if (_caja?.Corte is null) return;
         try
         {
-            Printer.ImprimirCorteCaja(_caja.Corte, "X", Api.CurrentUser?.NombreCompleto ?? "Caja");
+            Printer.ImprimirCorteCaja(
+                _caja.Corte,
+                "X",
+                Api.CurrentUser?.NombreCompleto ?? "Caja",
+                montoFisicoContado: montoContado,
+                diferencia: montoContado.HasValue ? (montoContado.Value - _caja.Corte.EfectivoEsperado) : null,
+                detalleArqueo: detalleArqueo);
             _mensajeOk = true;
             _mensaje = $"Corte X (Turno #{_caja.Corte.IdCorte}) enviado a impresora térmica.";
         }
@@ -263,10 +347,17 @@ else if (_caja.Corte is not null)
         }
     }
 
-    private async Task CerrarTurnoZAsync()
+    private async Task ConfirmarCerrarTurnoZModalAsync()
+    {
+        _mostrarModalArqueo = false;
+        _montoFisico = _montoContadoModal;
+        await CerrarTurnoZAsync(_detalleArqueoModal);
+    }
+
+    private async Task CerrarTurnoZAsync(Dictionary<string, int>? detalleArqueo = null)
     {
         var cortePrevio = _caja?.Corte;
-        var (ok, cierre, msg) = await Api.CerrarCajaZAsync(_montoFisico);
+        var (ok, cierre, msg) = await Api.CerrarCajaZAsync(_montoFisico, detalleArqueo);
         _mensajeOk = ok;
         _mensaje = msg;
         if (ok)
@@ -282,7 +373,8 @@ else if (_caja.Corte is not null)
                         "Z",
                         Api.CurrentUser?.NombreCompleto ?? "Caja",
                         cierre?.MontoFisicoContado ?? _montoFisico,
-                        cierre?.Diferencia ?? (_montoFisico - corteParaImprimir.EfectivoEsperado));
+                        cierre?.Diferencia ?? (_montoFisico - corteParaImprimir.EfectivoEsperado),
+                        detalleArqueo: detalleArqueo);
                     _mensaje = $"{msg} · Corte Z impreso, papel cortado y gaveta abierta (Turno #{corteParaImprimir.IdCorte}).";
                 }
                 catch (Exception ex)
@@ -305,7 +397,8 @@ else if (_caja.Corte is not null)
                 "Z",
                 Api.CurrentUser?.NombreCompleto ?? "Caja",
                 _ultimoCierreZ.MontoFisicoContado,
-                _ultimoCierreZ.Diferencia);
+                _ultimoCierreZ.Diferencia,
+                detalleArqueo: _ultimoCierreZ.Resumen.DetalleArqueoJson);
             _mensajeOk = true;
             _mensaje = $"Corte Z (Turno #{_ultimoCierreZ.IdCorte}) reimpreso.";
         }
