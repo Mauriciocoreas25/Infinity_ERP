@@ -4,21 +4,21 @@
    Tipografía: Plus Jakarta Sans + JetBrains Mono | Elevación cálida sin azul marino
    ============================================================================= */
 :root {
-    /* === Superficies Crema Suave === */
-    --surface-bg: #EAE7DF;         /* Fondo general crema suave */
-    --surface-hover: #E2DED3;      /* Hover cálido */
-    --card-bg: #F9F8F3;            /* Tarjetas elevadas papel crema */
-    --header-bg: #F3F0E7;          /* Cabeceras, barra superior y sidebar */
-    --table-header-bg: #EAE6DA;    /* Encabezados de tabla */
-    --input-bg: #FCFBF7;           /* Inputs limpios */
+    /* === Superficies Crema Cálido (suave y amigable para jornada larga) === */
+    --surface-bg: #E4DCCB;         /* Fondo general crema arena cálido */
+    --surface-hover: #DAD0BC;      /* Hover cálido */
+    --card-bg: #F4EDE0;            /* Tarjetas elevadas crema suave */
+    --header-bg: #ECE3D2;          /* Cabeceras, barra superior y sidebar */
+    --table-header-bg: #E1D6C1;    /* Encabezados de tabla */
+    --input-bg: #FAF4E8;           /* Inputs marfil crema sin reflejo blanco */
 
     /* === Bordes y Sombras Cálidas === */
-    --border-color: #DCD6C8;
-    --border-subtle: #E8E3D7;
-    --border-strong: #C8C0AE;
-    --shadow-sm: 0 1px 3px rgba(41, 37, 30, 0.06), 0 0 0 1px rgba(41, 37, 30, 0.04);
-    --shadow-md: 0 6px 16px rgba(41, 37, 30, 0.09), 0 1px 3px rgba(41, 37, 30, 0.05);
-    --shadow-lg: 0 18px 40px rgba(28, 25, 23, 0.18);
+    --border-color: #CFC4AE;
+    --border-subtle: #DFD5C2;
+    --border-strong: #BBA98F;
+    --shadow-sm: 0 1px 3px rgba(45, 36, 24, 0.07), 0 0 0 1px rgba(45, 36, 24, 0.04);
+    --shadow-md: 0 8px 20px rgba(45, 36, 24, 0.10), 0 2px 4px rgba(45, 36, 24, 0.05);
+    --shadow-lg: 0 20px 44px rgba(34, 27, 18, 0.20);
 
     /* === Tipografía Piedra Cálida === */
     --text-main: #1C1917;
@@ -55,7 +55,7 @@ html, body {
     margin: 0;
     padding: 0;
     height: 100%;
-    background: var(--surface-bg);
+    background: linear-gradient(160deg, #EAE2D2 0%, #E4DCCB 55%, #DDD3BE 100%);
     color: var(--text-body);
     font-family: 'Plus Jakarta Sans', 'Segoe UI Variable', 'Segoe UI', -apple-system, sans-serif;
     font-size: 13.5px;
@@ -326,7 +326,7 @@ h3 { font-size: 14.5px; }
     justify-content: center;
     gap: 6px;
     border: 1px solid var(--border-strong);
-    background: linear-gradient(180deg, #FCFBF7 0%, #EFECE2 100%);
+    background: linear-gradient(180deg, #FAF4E8 0%, #E9DFCC 100%);
     color: var(--text-main);
     border-radius: 8px;
     padding: 7px 13px;
@@ -334,12 +334,12 @@ h3 { font-size: 14.5px; }
     font-weight: 600;
     font-size: 12.5px;
     cursor: pointer;
-    box-shadow: 0 1px 2px rgba(41, 37, 30, 0.06);
+    box-shadow: 0 1px 2px rgba(45, 36, 24, 0.06);
     transition: all .12s ease;
 }
 
 .btn:hover {
-    background: linear-gradient(180deg, #FCFBF7 0%, #E5E0D3 100%);
+    background: linear-gradient(180deg, #FAF4E8 0%, #DFD3BC 100%);
     border-color: var(--primary);
     color: var(--primary-dark);
 }
@@ -426,7 +426,7 @@ h3 { font-size: 14.5px; }
     vertical-align: middle;
 }
 
-.table tbody tr:nth-child(even) { background: #F4F2EB; }
+.table tbody tr:nth-child(even) { background: #EFE7D8; }
 .table tbody tr:hover { background: var(--primary-light); }
 
 /* === BADGES SEMÁNTICOS === */
@@ -474,7 +474,7 @@ h3 { font-size: 14.5px; }
     border-radius: 10px;
     border: 1px solid var(--border-color);
     border-left: 4px solid var(--primary);
-    background: linear-gradient(180deg, #FCFBF7 0%, #F3F0E7 100%);
+    background: linear-gradient(180deg, #F8F2E6 0%, #ECE3D2 100%);
     color: var(--text-main);
     cursor: pointer;
     text-align: left;
@@ -525,25 +525,281 @@ h3 { font-size: 14.5px; }
     box-shadow: var(--shadow-lg);
 }
 
-/* === LOGIN CÁLIDO CREMA & ESMERALDA === */
+/* === LOGIN GLASSMORPHISM CÁLIDO CREMA & ESMERALDA === */
 .sap-login-bg {
+    position: relative;
+    min-height: 100vh;
     height: 100vh;
-    background: radial-gradient(circle at 25% 18%, #F7F4EB 0%, #E7E3D7 58%, #DDD8C9 100%);
+    overflow: hidden;
+    background:
+        radial-gradient(circle at 18% 20%, rgba(5, 150, 105, 0.22) 0%, transparent 45%),
+        radial-gradient(circle at 84% 78%, rgba(217, 119, 6, 0.22) 0%, transparent 48%),
+        radial-gradient(circle at 80% 16%, rgba(16, 185, 129, 0.14) 0%, transparent 38%),
+        linear-gradient(135deg, #EFE6D5 0%, #E3D8C3 48%, #D6C7AC 100%);
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: 20px;
+    padding: 24px;
+}
+
+.login-grid-overlay {
+    position: absolute;
+    inset: 0;
+    background-image:
+        radial-gradient(rgba(68, 64, 60, 0.085) 1px, transparent 1px);
+    background-size: 24px 24px;
+    mask-image: radial-gradient(circle at center, rgba(0, 0, 0, 0.72) 0%, rgba(0, 0, 0, 0.12) 78%);
+    -webkit-mask-image: radial-gradient(circle at center, rgba(0, 0, 0, 0.72) 0%, rgba(0, 0, 0, 0.12) 78%);
+    pointer-events: none;
+    z-index: 0;
+}
+
+.login-orb {
+    position: absolute;
+    border-radius: 50%;
+    filter: blur(56px);
+    pointer-events: none;
+    z-index: 0;
+    opacity: 0.78;
+}
+
+.login-orb-emerald {
+    width: 380px;
+    height: 380px;
+    top: -80px;
+    left: calc(50% - 410px);
+    background: radial-gradient(circle, rgba(5, 150, 105, 0.42) 0%, rgba(16, 185, 129, 0.14) 55%, transparent 74%);
+    animation: loginOrbFloatA 14s ease-in-out infinite alternate;
+}
+
+.login-orb-gold {
+    width: 360px;
+    height: 360px;
+    bottom: -95px;
+    right: calc(50% - 400px);
+    background: radial-gradient(circle, rgba(217, 119, 6, 0.36) 0%, rgba(245, 158, 11, 0.14) 55%, transparent 74%);
+    animation: loginOrbFloatB 16s ease-in-out infinite alternate;
+}
+
+.login-orb-cream {
+    width: 260px;
+    height: 260px;
+    top: 52%;
+    left: calc(50% + 140px);
+    background: radial-gradient(circle, rgba(255, 250, 238, 0.65) 0%, rgba(250, 242, 224, 0.15) 60%, transparent 75%);
+}
+
+@keyframes loginOrbFloatA {
+    from { transform: translate(0, 0) scale(1); }
+    to   { transform: translate(22px, 18px) scale(1.06); }
+}
+
+@keyframes loginOrbFloatB {
+    from { transform: translate(0, 0) scale(1); }
+    to   { transform: translate(-24px, -16px) scale(1.07); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .login-orb-emerald, .login-orb-gold { animation: none; }
 }
 
 .sap-login-card {
-    width: 420px;
+    position: relative;
+    z-index: 2;
+    width: 440px;
     max-width: 95vw;
-    background: var(--card-bg);
-    border: 1px solid var(--border-color);
-    border-top: 5px solid var(--primary);
-    border-radius: 16px;
-    padding: 28px 30px;
-    box-shadow: var(--shadow-lg);
+    background: linear-gradient(148deg, rgba(252, 248, 239, 0.72) 0%, rgba(244, 236, 221, 0.56) 100%);
+    backdrop-filter: blur(22px) saturate(155%);
+    -webkit-backdrop-filter: blur(22px) saturate(155%);
+    border: 1px solid rgba(255, 252, 245, 0.78);
+    border-radius: 20px;
+    padding: 32px 32px 24px;
+    overflow: hidden;
+    box-shadow:
+        0 26px 60px rgba(45, 36, 24, 0.17),
+        0 8px 22px rgba(5, 150, 105, 0.08),
+        inset 0 1px 0 rgba(255, 255, 255, 0.88),
+        inset 0 -1px 0 rgba(187, 169, 143, 0.28);
+}
+
+.sap-login-card::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 4px;
+    background: linear-gradient(90deg, #059669 0%, #10B981 58%, #D97706 100%);
+}
+
+.login-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 22px;
+}
+
+.login-brand {
+    display: flex;
+    align-items: center;
+    gap: 13px;
+}
+
+.login-brand-badge {
+    width: 46px;
+    height: 46px;
+    border-radius: 13px;
+    font-size: 21px;
+    box-shadow: 0 8px 18px rgba(5, 150, 105, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+
+.login-gear-btn {
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    border-radius: 10px;
+    background: rgba(255, 251, 244, 0.58);
+    border: 1px solid rgba(187, 169, 143, 0.55);
+    color: var(--text-body);
+    backdrop-filter: blur(8px);
+}
+.login-gear-btn:hover {
+    background: rgba(255, 252, 246, 0.9);
+    border-color: var(--primary);
+    color: var(--primary-dark);
+}
+
+.login-field-label {
+    display: block;
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    color: var(--text-body);
+    margin-bottom: 5px;
+}
+
+.login-input-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+}
+
+.login-input-icon {
+    position: absolute;
+    left: 12px;
+    color: var(--text-muted);
+    font-size: 15px;
+    pointer-events: none;
+    transition: color .14s ease;
+}
+
+.login-input-wrap:focus-within .login-input-icon {
+    color: var(--primary);
+}
+
+.login-input {
+    width: 100%;
+    padding: 10px 12px 10px 36px;
+    border-radius: 10px;
+    background: rgba(255, 251, 244, 0.72);
+    border: 1px solid rgba(187, 169, 143, 0.65);
+    color: var(--text-main);
+    font-size: 13.5px;
+    box-shadow: inset 0 1px 2px rgba(45, 36, 24, 0.05);
+    transition: background .14s ease, border-color .14s ease, box-shadow .14s ease;
+}
+
+.login-input.has-toggle {
+    padding-right: 38px;
+}
+
+.login-input:hover {
+    background: rgba(255, 252, 247, 0.86);
+}
+
+.login-input:focus {
+    outline: none;
+    background: rgba(255, 253, 248, 0.96);
+    border-color: var(--primary);
+    box-shadow: 0 0 0 3.5px rgba(5, 150, 105, 0.18), 0 4px 12px rgba(5, 150, 105, 0.08);
+}
+
+.login-eye-btn {
+    position: absolute;
+    right: 6px;
+    width: 30px;
+    height: 30px;
+    border: none;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--text-muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background .12s ease, color .12s ease;
+}
+
+.login-eye-btn:hover {
+    background: rgba(5, 150, 105, 0.10);
+    color: var(--primary-dark);
+}
+
+.login-submit-btn {
+    margin-top: 6px;
+    padding: 11.5px 16px;
+    font-size: 14px;
+    font-weight: 700;
+    border-radius: 11px;
+    background: linear-gradient(135deg, #06A876 0%, #059669 55%, #047857 100%);
+    border: 1px solid #047857;
+    color: #FAF6EE;
+    box-shadow: 0 8px 20px rgba(5, 150, 105, 0.30), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+    transition: transform .14s ease, box-shadow .14s ease, filter .14s ease;
+}
+
+.login-submit-btn:hover:not(:disabled) {
+    transform: translateY(-1px);
+    box-shadow: 0 11px 24px rgba(5, 150, 105, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.34);
+    filter: brightness(1.03);
+    color: #FFFFFF;
+}
+
+.login-submit-btn:active:not(:disabled) {
+    transform: translateY(0);
+}
+
+.login-footer {
+    margin-top: 20px;
+    padding-top: 13px;
+    border-top: 1px solid rgba(187, 169, 143, 0.42);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 11px;
+    color: var(--text-muted);
+}
+
+.login-status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: rgba(5, 150, 105, 0.11);
+    border: 1px solid rgba(5, 150, 105, 0.24);
+    color: var(--primary-dark);
+    font-weight: 600;
+}
+
+.login-status-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--primary);
+    box-shadow: 0 0 0 3px rgba(5, 150, 105, 0.18);
 }
 
 /* === PÍLDORAS DETALLE / CAJA === */
@@ -662,7 +918,7 @@ h3 { font-size: 14.5px; }
     padding: 8.5px 11px;
     border-radius: 8px;
     border: 1px solid var(--border-color);
-    background: linear-gradient(180deg, #FCFBF7 0%, #F2EFE6 100%);
+    background: linear-gradient(180deg, #FAF4E8 0%, #ECE3D2 100%);
     color: var(--text-main);
     font-family: inherit;
     font-weight: 600;
@@ -702,7 +958,7 @@ h3 { font-size: 14.5px; }
 }
 
 .ticket-preview-paper {
-    background: #FCFBF7;
+    background: #FAF4E8;
     border: 1px dashed var(--border-strong);
     border-radius: 8px;
     padding: 14px;

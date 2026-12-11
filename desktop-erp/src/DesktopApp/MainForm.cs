@@ -14,6 +14,7 @@ public sealed class MainForm : Form
         Text = "Ferretería La Carmenza";
         WindowState = FormWindowState.Maximized;
         MinimumSize = new Size(1180, 720);
+        BackColor = Color.FromArgb(0xE4, 0xDC, 0xCB);
 
         var services = new ServiceCollection();
         services.AddWindowsFormsBlazorWebView();
@@ -24,6 +25,7 @@ public sealed class MainForm : Form
         var blazorWebView = new BlazorWebView
         {
             Dock = DockStyle.Fill,
+            BackColor = BackColor,
             HostPage = @"wwwroot\index.html",
             Services = services.BuildServiceProvider()
         };

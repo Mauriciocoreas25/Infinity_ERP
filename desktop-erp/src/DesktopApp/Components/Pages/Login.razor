@@ -3,50 +3,77 @@
 @inject NavigationManager Nav
 
 <div class="sap-login-bg">
+    <div class="login-grid-overlay" aria-hidden="true"></div>
+    <div class="login-orb login-orb-emerald" aria-hidden="true"></div>
+    <div class="login-orb login-orb-gold" aria-hidden="true"></div>
+    <div class="login-orb login-orb-cream" aria-hidden="true"></div>
+
     <div class="sap-login-card">
-        <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:20px;">
-            <div style="display:flex; align-items:center; gap:12px;">
-                <div class="sap-logo-badge" style="width:42px; height:42px; font-size:20px; border-radius:10px;">
+        <div class="login-header">
+            <div class="login-brand">
+                <div class="sap-logo-badge login-brand-badge">
                     <i class="bi bi-wrench-adjustable"></i>
                 </div>
                 <div>
-                    <h2 style="margin:0; font-size:19px;">Ferretería La Carmenza</h2>
-                    <div style="font-size:12px; color:var(--text-muted); font-weight:500;">Sistema de Ventas e Inventario</div>
+                    <h2 style="margin:0; font-size:19.5px; line-height:1.2;">Ferretería La Carmenza</h2>
+                    <div style="font-size:12px; color:var(--text-muted); font-weight:500; margin-top:2px;">
+                        Sistema de Ventas e Inventario
+                    </div>
                 </div>
             </div>
-            <button class="btn" style="padding:5px 8px;" title="Configurar conexión" @onclick="() => _mostrarServidor = !_mostrarServidor">
+            <button type="button" class="btn login-gear-btn" title="Configurar conexión del servidor" @onclick="() => _mostrarServidor = !_mostrarServidor">
                 <i class="bi bi-gear"></i>
             </button>
         </div>
 
         @if (!string.IsNullOrWhiteSpace(_error))
         {
-            <div class="badge badge-danger" style="width:100%; padding:10px 12px; margin-bottom:14px;">
+            <div class="badge badge-danger" style="width:100%; padding:10px 12px; margin-bottom:14px; border-radius:10px;">
                 <i class="bi bi-exclamation-triangle-fill"></i> @_error
             </div>
         }
 
-        <form @onsubmit="Ingresar" @onsubmit:preventDefault style="display:flex; flex-direction:column; gap:12px;">
+        <form @onsubmit="Ingresar" @onsubmit:preventDefault style="display:flex; flex-direction:column; gap:13px;">
             @if (_mostrarServidor)
             {
                 <div>
-                    <label style="font-size:11.5px; font-weight:700; color:var(--text-muted);">Dirección del Servidor (HTTPS)</label>
-                    <input class="input mono" style="margin-top:4px;" @bind="_serverUrl" @bind:event="oninput" />
+                    <label class="login-field-label">Dirección del Servidor (HTTPS)</label>
+                    <div class="login-input-wrap">
+                        <i class="bi bi-hdd-network login-input-icon"></i>
+                        <input class="login-input mono" @bind="_serverUrl" @bind:event="oninput" placeholder="https://..." />
+                    </div>
                 </div>
             }
             <div>
-                <label style="font-size:11.5px; font-weight:700; color:var(--text-muted);">Usuario</label>
-                <input class="input" style="margin-top:4px;" @bind="_usuario" @bind:event="oninput" placeholder="Ingresa tu usuario" autocomplete="username" />
+                <label class="login-field-label">Usuario</label>
+                <div class="login-input-wrap">
+                    <i class="bi bi-person login-input-icon"></i>
+                    <input class="login-input" @bind="_usuario" @bind:event="oninput" placeholder="Ingresa tu usuario" autocomplete="username" />
+                </div>
             </div>
             <div>
-                <label style="font-size:11.5px; font-weight:700; color:var(--text-muted);">Contraseña</label>
-                <input class="input" style="margin-top:4px;" type="password" @bind="_clave" @bind:event="oninput" placeholder="••••••••" autocomplete="current-password" />
+                <label class="login-field-label">Contraseña</label>
+                <div class="login-input-wrap">
+                    <i class="bi bi-lock login-input-icon"></i>
+                    <input class="login-input has-toggle" type="@(_verClave ? "text" : "password")" @bind="_clave" @bind:event="oninput" placeholder="••••••••" autocomplete="current-password" />
+                    <button type="button" class="login-eye-btn" title="@(_verClave ? "Ocultar contraseña" : "Mostrar contraseña")" @onclick="() => _verClave = !_verClave" tabindex="-1">
+                        <i class="bi @(_verClave ? "bi-eye-slash" : "bi-eye")"></i>
+                    </button>
+                </div>
             </div>
-            <button type="submit" class="btn btn-primary" style="margin-top:6px; padding:11px; font-size:14px;" disabled="@_cargando">
+            <button type="submit" class="btn login-submit-btn" disabled="@_cargando">
                 <i class="bi bi-box-arrow-in-right"></i>
                 @(_cargando ? "Ingresando..." : "Iniciar Sesión")
             </button>
         </form>
+
+        <div class="login-footer">
+            <span class="login-status-pill">
+                <span class="login-status-dot"></span>
+                Conexión segura
+            </span>
+            <span class="mono" style="font-size:10.5px;">ERP &amp; POS · DTE 2.0</span>
+        </div>
     </div>
 </div>
 
@@ -57,6 +84,7 @@
     private string _serverUrl = "";
     private bool _cargando;
     private bool _mostrarServidor;
+    private bool _verClave;
 
     protected override void OnInitialized()
     {
